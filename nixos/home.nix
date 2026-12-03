@@ -251,6 +251,13 @@ in
     gtk-theme = "adw-gtk3-dark";
   };
 
+  # Nemo's right-click menu: hide "Pin File"/"Unpin File" and "Add to/Remove from favorites". Only these
+  # keys are set, so the other entries hidden by hand (copy, cut, scripts) stay as they are.
+  dconf.settings."org/nemo/preferences/menu-config" = {
+    selection-menu-pin = false;
+    selection-menu-favorite = false;
+  };
+
   # docker-API clients talk to the user's Podman socket (virtualisation.podman in common.nix)
   home.sessionVariables.DOCKER_HOST = "unix://$XDG_RUNTIME_DIR/podman/podman.sock";
 
