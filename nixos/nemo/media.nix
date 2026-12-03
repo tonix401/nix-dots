@@ -26,7 +26,8 @@ let
       install -Dm755 $src $out/bin/nemo-media
       substituteInPlace $out/bin/nemo-media \
         --replace-fail "@python@" ${pkgs.python3.withPackages (ps: [ ps.pygobject3 ])}/bin/python3 \
-        --replace-fail "@kinds@" ${lib.escapeShellArg (builtins.toJSON kinds)}
+        --replace-fail "@kinds@" ${lib.escapeShellArg (builtins.toJSON kinds)} \
+        --replace-fail "@targets@" ${lib.escapeShellArg (builtins.toJSON targets)}
     '';
     preFixup = ''
       gappsWrapperArgs+=(--prefix PATH : ${lib.makeBinPath tools})
@@ -58,6 +59,8 @@ let
     m4a = aud // { from = [ "audio" ]; };
   };
   extractTargets = [ "mp3" "opus" "flac" "wav" ];
+  # For the Convert… dialog: every target with the kinds that can become it (video via audio extraction)
+  targets = lib.mapAttrs (fmt: t: t.from ++ lib.optional (lib.elem fmt extractTargets) "video") convertTargets;
   upper = lib.toUpper;
   label = fmt: if fmt == "webp" then "WebP" else upper fmt;
 
@@ -77,6 +80,13 @@ let
       exts = kinds.video;
     }) extractTargets)
     // {
+      edit-convert = {
+        name = "Convert…";
+        comment = "Convert to another format with quality settings";
+        args = "convertto";
+        icon = "emblem-synchronizing";
+        exts = of [ "image" "svg" "gif" "video" "audio" ];
+      };
       edit-resize = {
         name = "Resize…";
         comment = "Resize the selection to a new size (SVG stays vector)";
@@ -151,6 +161,7 @@ let
       user-label = "Quick Edit";
       user-icon = "document-edit";
       children = [
+        (leaf "edit-convert" "Convert…")
         (leaf "edit-resize" "Resize…")
         (leaf "edit-speed" "Speed / Duration…")
         (leaf "edit-compress" "Compress…")

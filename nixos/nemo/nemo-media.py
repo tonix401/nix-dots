@@ -21,6 +21,8 @@ from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 # kind name -> extensions, substituted from media.nix so the menus and this script agree
 KINDS = json.loads('@kinds@')
+# target format -> kinds that can become it
+TARGETS = json.loads('@targets@')
 FFMPEG = ["ffmpeg", "-n", "-hide_banner", "-loglevel", "error"]
 
 
@@ -192,7 +194,7 @@ AUDIO_DEFAULT_RATE = {"mp3": "192k", "opus": "128k", "ogg": "160k", "m4a": "192k
 
 def acodec(ext, bitrate=None):
     args = list(AUDIO_CODEC[ext])
-    rate = bitrate or AUDIO_DEFAULT_RATE.get(ext)
+    rate = (bitrate or AUDIO_DEFAULT_RATE.get(ext)) if ext in AUDIO_DEFAULT_RATE else None
     return args + ["-b:a", rate] if rate else args
 
 
@@ -226,6 +228,24 @@ EVEN = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
 
 # ---- operations: each returns the file it wrote ------------------------------------------------
 
+DEFAULT_QUALITY = {"jpg": 92, "webp": 90, "avif": 60, "jxl": 90}
+
+
+def image_args(fmt, p):
+    """magick options for the target: JPG flattens transparency; WebP and JXL can be lossless."""
+    if fmt in ("jpg", "jpeg"):
+        return ["-background", "white", "-alpha", "remove", "-alpha", "off",
+                "-quality", p.get("quality", 92)]
+    if fmt == "webp" and p.get("lossless"):
+        # lossless alone still dithers about 0.2 % of the pixels; exact makes it bit-for-bit
+        return ["-define", "webp:lossless=true", "-define", "webp:exact=true"]
+    if fmt == "jxl" and p.get("lossless"):
+        return ["-quality", 100]
+    if fmt in DEFAULT_QUALITY:
+        return ["-quality", p.get("quality", DEFAULT_QUALITY[fmt])]
+    return []
+
+
 def convert(src, p):
     fmt, k = p["fmt"], kind_of(src)
     out = out_path(src, "", fmt)
@@ -234,23 +254,21 @@ def convert(src, p):
         if fmt == "png":
             out.write_bytes(png)
             return out
-        flat = ["-background", "white", "-alpha", "remove", "-alpha", "off"] if fmt in ("jpg", "jpeg") else []
-        return make(out, ["magick", "png:-", *flat, out], png)
+        return make(out, ["magick", "png:-", *image_args(fmt, p), out], png)
     if k in ("image", "gif") and fmt in KINDS["image"] + ["gif"]:
         first = f"{src}[0]" if k == "gif" and fmt != "webp" else src
-        extra = {"jpg": ["-background", "white", "-alpha", "remove", "-alpha", "off", "-quality", "92"],
-                 "jpeg": ["-background", "white", "-alpha", "remove", "-alpha", "off", "-quality", "92"],
-                 "webp": ["-quality", "90"], "avif": ["-quality", "60"], "jxl": ["-quality", "90"]}.get(fmt, [])
-        return make(out, ["magick", first, *extra, out])
+        return make(out, ["magick", first, *image_args(fmt, p), out])
     if fmt in KINDS["audio"]:
-        return make(out, [*FFMPEG, "-i", src, "-vn", *acodec(fmt), out])
+        rate = f"{p['bitrate']}k" if p.get("bitrate") else None
+        return make(out, [*FFMPEG, "-i", src, "-vn", *acodec(fmt, rate), out])
     if fmt == "gif":
-        return make(out, [*FFMPEG, "-i", src, "-vf", f"fps=15,scale='min(640,iw)':-1:flags=lanczos,{PALETTE}",
+        scale = f"scale='min({p.get('gif_width', 640)},iw)':-1:flags=lanczos"
+        return make(out, [*FFMPEG, "-i", src, "-vf", f"fps={p.get('fps', 15)},{scale},{PALETTE}",
                           "-loop", "0", out])
     if fmt in KINDS["video"]:
         vf = EVEN if k == "gif" else "null"
         return make(out, [*FFMPEG, "-i", src, "-map", "0:v:0", "-map", "0:a?", "-vf", vf,
-                          *vcodec(fmt, 20), *video_audio(fmt), out])
+                          *vcodec(fmt, p.get("crf", 20)), *video_audio(fmt), out])
     raise RuntimeError(f"cannot convert {src.suffix} to {fmt}")
 
 
@@ -345,6 +363,7 @@ class Form(Gtk.Dialog):
         self.grid = Gtk.Grid(column_spacing=12, row_spacing=10, margin=18)
         self.get_content_area().add(self.grid)
         self.rows = 0
+        self.on_show = None  # called after show_all, to hide the rows that do not apply
 
     def row(self, label, widget):
         lab = Gtk.Label(label=label, xalign=0)
@@ -352,7 +371,13 @@ class Form(Gtk.Dialog):
         self.grid.attach(widget, 1, self.rows, 1, 1)
         self.rows += 1
         widget.set_hexpand(True)
+        widget.row_label = lab
         return lab
+
+    def toggle(self, widget, visible):
+        widget.set_visible(visible)
+        if getattr(widget, "row_label", None):
+            widget.row_label.set_visible(visible)
 
     def note(self, text):
         lab = Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=44)
@@ -399,12 +424,77 @@ class Form(Gtk.Dialog):
 
     def ask(self):
         self.show_all()
-        ok = self.run() == Gtk.ResponseType.OK
-        return ok
+        if self.on_show:
+            self.on_show()
+        return self.run() == Gtk.ResponseType.OK
 
 
 def title_for(what, files):
     return f"{what} {files[0].name}" if len(files) == 1 else f"{what} {len(files)} files"
+
+
+FORMAT_ORDER = ["png", "jpg", "webp", "avif", "jxl", "gif", "mp4", "webm", "mkv",
+                "mp3", "opus", "flac", "wav", "ogg", "m4a"]
+BITRATES = ["96", "128", "160", "192", "256", "320"]
+DEFAULT_BITRATE = {"mp3": "192", "opus": "128", "ogg": "160", "m4a": "192"}
+
+
+def format_label(fmt):
+    return "WebP" if fmt == "webp" else fmt.upper()
+
+
+def ask_convertto(files, _):
+    """Pick a target format, then only the quality settings that format has."""
+    kinds = {kind_of(f) for f in files}
+    have = {f.suffix.lower().lstrip(".").replace("jpeg", "jpg") for f in files}
+    fmts = [f for f in FORMAT_ORDER if f in TARGETS and f not in have and all(k in TARGETS[f] for k in kinds)]
+    if not fmts:
+        notify("Convert", "No common target format for this selection", True)
+        return None
+    form = Form(title_for("Convert", files))
+    fmt = form.combo("Convert to", [format_label(f) for f in fmts])
+    scale = form.spin("SVG scale (×)", 2, 0.1, 32, 0.5, 1)
+    quality = form.slider("Quality", 90, 1, 100)
+    lossless = form.check("Lossless", False)
+    crf = form.slider("Quality loss (CRF, higher = smaller)", 20, 14, 40)
+    bitrate = form.combo("Bitrate (kbit/s)", BITRATES, BITRATES.index("192"))
+    fps = form.spin("Frames per second", 15, 1, 60)
+    width = form.spin("Width (px, max)", 640, 16, 4096)
+
+    def current():
+        return fmts[fmt.get_active()]
+
+    def update(_=None):
+        f = current()
+        form.toggle(scale, "svg" in kinds)
+        form.toggle(quality, f in DEFAULT_QUALITY)
+        form.toggle(lossless, f in ("webp", "jxl"))
+        quality.set_sensitive(not lossless.get_active())
+        form.toggle(crf, f in ("mp4", "webm", "mkv"))
+        form.toggle(bitrate, f in DEFAULT_BITRATE)
+        form.toggle(fps, f == "gif" and "video" in kinds)
+        form.toggle(width, f == "gif" and "video" in kinds)
+        form.resize(1, 1)
+
+    def on_format(_):
+        f = current()
+        if f in DEFAULT_QUALITY:
+            quality.set_value(DEFAULT_QUALITY[f])
+        if f in DEFAULT_BITRATE:
+            bitrate.set_active(BITRATES.index(DEFAULT_BITRATE[f]))
+        update()
+
+    fmt.connect("changed", on_format)
+    lossless.connect("toggled", update)
+    on_format(None)
+    form.on_show = update
+    if not form.ask():
+        return None
+    f = current()
+    return {"fmt": f, "scale": scale.get_value(), "quality": int(quality.get_value()),
+            "lossless": lossless.get_active(), "crf": int(crf.get_value()),
+            "bitrate": bitrate.get_active_text(), "fps": int(fps.get_value()),
+            "gif_width": int(width.get_value())}
 
 
 def ask_convert(files, fmt):
@@ -636,6 +726,7 @@ def run_with_window(files, fn, params, label):
 
 OPS = {
     "convert": (convert, None, "Convert"),
+    "convertto": (convert, ask_convertto, "Convert"),
     "resize": (resize, ask_resize, "Resize"),
     "speed": (speed, ask_speed, "Speed / duration"),
     "compress": (compress, ask_compress, "Compress"),
