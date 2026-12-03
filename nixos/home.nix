@@ -32,6 +32,8 @@ let
   '';
 in
 {
+  imports = [ ./nemo/media.nix ];
+
   home.username = "tom";
   home.homeDirectory = "/home/tom";
   # home.stateVersion is per machine, in hosts/<hostname>/default.nix
@@ -289,7 +291,9 @@ in
     # quickshell bar and menus
     jq
     ddcutil
-    nemo
+    # nemo with the Mint default extensions (nemo-fileroller = Compress/Extract in the context menu,
+    # nemo-python) plus nemo-preview (select a file, press Space)
+    (nemo-with-extensions.override { extensions = [ nemo-preview ]; })
     dux-calendar
     pavucontrol
     iwgtk
