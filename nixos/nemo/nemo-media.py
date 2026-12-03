@@ -360,7 +360,14 @@ class Form(Gtk.Dialog):
         self.add_button("Cancel", Gtk.ResponseType.CANCEL)
         self.add_button("Apply", Gtk.ResponseType.OK)
         self.set_default_response(Gtk.ResponseType.OK)
-        self.grid = Gtk.Grid(column_spacing=12, row_spacing=10, margin=18)
+        # GTK pads the content and button areas differently; zero that and use one 18 px margin
+        self.get_content_area().set_border_width(0)
+        buttons = self.get_action_area()
+        buttons.set_border_width(0)
+        buttons.set_margin_start(18)
+        buttons.set_margin_end(18)
+        buttons.set_margin_bottom(18)
+        self.grid = Gtk.Grid(column_spacing=12, row_spacing=10, margin=18, margin_bottom=14)
         self.get_content_area().add(self.grid)
         self.rows = 0
         self.on_show = None  # called after show_all, to hide the rows that do not apply
