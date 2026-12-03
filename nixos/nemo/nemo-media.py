@@ -504,14 +504,6 @@ def ask_convertto(files, _):
             "gif_width": int(width.get_value())}
 
 
-def ask_convert(files, fmt):
-    if not any(kind_of(f) == "svg" for f in files):
-        return {"fmt": fmt}
-    form = Form(title_for("Convert", files) + f" to {fmt.upper()}")
-    scale = form.spin("Scale (× the SVG size)", 2, 0.1, 32, 0.5, 1)
-    return {"fmt": fmt, "scale": scale.get_value()} if form.ask() else None
-
-
 def ask_resize(files, _):
     form = Form(title_for("Resize", files))
     mode = form.combo("Mode", ["Percent", "Width, keep ratio", "Height, keep ratio", "Exact size"])
@@ -752,7 +744,8 @@ def main(args):
         return show_metadata(files)
     fn, ask, label = OPS[op]
     if params is None:
-        params = ask_convert(files, fmt) if op == "convert" else ask(files, None) if ask else {}
+        # Quick Convert (op "convert") never asks: convert() uses its default settings
+        params = {"fmt": fmt} if op == "convert" else ask(files, None) if ask else {}
         if params is None:
             return
         run_with_window(files, fn, params, label)
