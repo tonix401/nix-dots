@@ -13,6 +13,16 @@ in
 
   networking.hostName = "nixbox";
 
+  # pfSense lab (~/git/pfsense-lab): vboxnet0 is the VirtualBox host-only adapter the lab's
+  # remote-syslog receiver listens on (scripts/syslog-receiver.sh, UDP 5140). Without this the
+  # default firewall drops it silently -- discovered 2026-11-26 via a manual iptables rule that
+  # doesn't survive reboot.
+  networking.firewall.interfaces.vboxnet0.allowedUDPPorts = [ 5140 ];
+
+  # SSH only through Tailscale SSH (tailnet identity, no keys or passwords). There is no sshd, so
+  # nothing listens on the LAN; tailscaled answers port 22 on the tailnet address itself.
+  services.tailscale.extraSetFlags = [ "--ssh" ];
+
   system.stateVersion = "25.11";
 
   # NVIDIA RTX 2060 (Turing): the open kernel module is supported and what the Arch box runs
