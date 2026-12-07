@@ -243,18 +243,18 @@ Scope {
                                 onClicked: Notifs.setDnd(!Notifs.dnd)
                             }
                             GlyphButton {
+                                glyph: 0xf0233 // filter: which notifications are hidden
+                                fg: Notifs.rules.some(r => r.on) ? Theme.primary : Theme.on_surface
+                                onClicked: {
+                                    Sidebar.close();
+                                    Menus.open("notif-filters");
+                                }
+                            }
+                            GlyphButton {
                                 glyph: 0xf00e2 // broom: clear all
                                 enabled: Notifs.list.length > 0
                                 onClicked: Notifs.clearAll()
                             }
-                        }
-
-                        Text {
-                            visible: Notifs.dnd
-                            text: "Do not disturb: only critical notifications pop up"
-                            color: Theme.on_surface_variant
-                            font.family: Theme.uiFont
-                            font.pixelSize: 11
                         }
 
                         Text {

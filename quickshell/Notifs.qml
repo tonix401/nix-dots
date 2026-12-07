@@ -7,16 +7,63 @@ import Quickshell.Services.Notifications
 
 // The notification daemon (org.freedesktop.Notifications), in place of swaync. Keeps every
 // notification for the sidebar's history (SidePanel.qml) until it is dismissed, and lists the ones
-// currently shown as toasts (NotificationPopups.qml). Do not disturb is remembered across restarts.
+// currently shown as toasts (NotificationPopups.qml). Rules (menus/NotifManager.qml) keep an app's
+// notifications, or ones with some text, from popping up or out of both. Do not disturb, the rules and
+// the apps seen so far are remembered across restarts; the history of what arrived is not, since it holds
+// message contents.
 Singleton {
     id: root
 
-    readonly property var list: server.trackedNotifications.values.slice().reverse() // newest first
+    // newest first; ones a rule added later hides stay tracked but unlisted, so removing it brings them back
+    readonly property var list: server.trackedNotifications.values.filter(n => root.ruleFor(n.appName, n.summary, n.body)?.action !== "hide").reverse()
     property var popups: [] // shown as popups, newest first
     property var shownAt: ({}) // notification id -> Date it arrived
     property var left: ({}) // notification id -> ms its popup has left (0: stays until closed)
     property bool hovered: false // pointer on the popups: their time doesn't run out
     property bool dnd: false
+    // { id, app, text, action, on }: a notification from `app` ("" = any) whose summary or body contains
+    // `text` ("" = any) gets no popup (action "quiet") or is dropped altogether ("hide"). A rule with
+    // neither an app nor a text matches nothing.
+    property var rules: []
+    property var apps: [] // app names that have sent notifications, for the rule editor
+    property var history: [] // { nid, app, summary, body, time } of everything that arrived, newest first
+    readonly property int historyLength: 200
+
+    function newRule(fields) {
+        return Object.assign({
+            id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+            app: "",
+            text: "",
+            action: "hide",
+            on: true
+        }, fields);
+    }
+
+    function ruleMatches(rule, app, summary, body) {
+        if (!rule.on || (rule.app === "" && rule.text === ""))
+            return false;
+        return (rule.app === "" || rule.app === app) && (rule.text === "" || `${summary}\n${body}`.toLowerCase().includes(rule.text.toLowerCase()));
+    }
+
+    // The rule that applies; hiding wins over quieting when several match.
+    function ruleFor(app, summary, body) {
+        const hits = root.rules.filter(r => root.ruleMatches(r, app, summary, body));
+        return hits.find(r => r.action === "hide") ?? hits[0] ?? null;
+    }
+
+    function setRules(next) {
+        rules = next;
+        popups.filter(n => ruleFor(n.appName, n.summary, n.body)).forEach(hidePopup);
+        save();
+    }
+
+    function save() {
+        state.setText(JSON.stringify({
+            dnd: root.dnd,
+            rules: root.rules,
+            apps: root.apps
+        }) + "\n");
+    }
 
     // Same timeouts as the swaync config this replaced: low 5s, normal 10s, critical never.
     function timeout(n) {
@@ -54,9 +101,7 @@ Singleton {
         dnd = on;
         if (on)
             popups.filter(n => n.urgency !== NotificationUrgency.Critical).forEach(hidePopup);
-        state.setText(JSON.stringify({
-            dnd: on
-        }) + "\n");
+        save();
     }
 
     // App icon, or the sender's image. Theme icons resolve to "" when the theme lacks them, so
@@ -91,10 +136,26 @@ Singleton {
         imageSupported: true
 
         onNotification: n => {
+            if (n.appName && !root.apps.includes(n.appName)) {
+                root.apps = root.apps.concat([n.appName]).sort((a, b) => a.localeCompare(b));
+                root.save();
+            }
+            // a replacement (same id) updates its entry instead of adding one
+            root.history = [{
+                    nid: n.id,
+                    app: n.appName,
+                    summary: n.summary,
+                    body: n.body,
+                    time: new Date()
+                }].concat(root.history.filter(h => h.nid !== n.id)).slice(0, root.historyLength);
+            const rule = root.ruleFor(n.appName, n.summary, n.body);
+            // left untracked, the server drops it at once
+            if (rule?.action === "hide")
+                return;
             n.tracked = true;
             root.shownAt[n.id] = new Date();
             n.closed.connect(() => root.popups = root.popups.filter(p => p !== n));
-            if (Sidebar.open || (root.dnd && n.urgency !== NotificationUrgency.Critical)) {
+            if (rule || Sidebar.open || (root.dnd && n.urgency !== NotificationUrgency.Critical)) {
                 if (n.transient)
                     n.expire();
                 return;
@@ -128,7 +189,14 @@ Singleton {
         blockLoading: true
         onLoaded: {
             try {
-                root.dnd = JSON.parse(text()).dnd ?? false;
+                const s = JSON.parse(text());
+                root.dnd = s.dnd ?? false;
+                // filters from before rules existed: { app } or { text }
+                root.rules = s.rules ?? (s.filters ?? []).map(f => root.newRule({
+                            app: f.app ?? "",
+                            text: f.text ?? ""
+                        }));
+                root.apps = s.apps ?? [];
             } catch (e) {}
         }
     }

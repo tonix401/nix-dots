@@ -367,6 +367,10 @@ ShellRoot {
         DisplayMenu {}
     }
     LazyLoader {
+        active: Menus.active === "notif-filters"
+        NotifManager {}
+    }
+    LazyLoader {
         active: Menus.active === "askpass"
         AskpassMenu {}
     }
