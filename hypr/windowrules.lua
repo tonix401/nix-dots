@@ -39,3 +39,41 @@ hl.layer_rule({
   match   = { namespace = "^quickshell-sidebar(-edge)?$" },
   no_anim = true,
 })
+
+-- File Roller's progress popups (Compress/Extract from Nemo's context menu via nemo-fileroller)
+hl.window_rule({
+  name  = "fileroller-progress-float",
+  match = { class = "^org\\.gnome\\.FileRoller$" },
+
+  float  = true,
+  center = true,
+})
+
+-- Nemo's own copy/move/trash progress window ("File Operations", from nemo-progress-ui-handler)
+hl.window_rule({
+  name  = "nemo-progress-float",
+  match = { class = "^nemo$", title = "^File Operations$" },
+
+  float  = true,
+  center = true,
+})
+
+-- nemo-media's windows (View Metadata, Convert… dialogs, operation progress); the class is nemo-media (set in nemo-media.py) or .nemo-media-wrapped (the Nix wrapper's name)
+hl.window_rule({
+  name  = "nemo-media-float",
+  match = { class = "^\\.?nemo-media(-wrapped)?$" },
+
+  float  = true,
+  center = true,
+})
+
+-- imv as Nemo's image preview (Space, nemo/media.nix): a big floating window
+hl.window_rule({
+  name  = "imv-preview-float",
+  match = { class = "^imv$" },
+
+  float  = true,
+  center = true,
+  size   = "(monitor_w*0.8) (monitor_h*0.8)",
+})
+

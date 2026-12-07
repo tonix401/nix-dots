@@ -19,6 +19,9 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
+# A fixed program name makes it the window class, so Hyprland can match these windows
+GLib.set_prgname("nemo-media")
+
 # kind name -> extensions, substituted from media.nix so the menus and this script agree
 KINDS = json.loads('@kinds@')
 # target format -> kinds that can become it

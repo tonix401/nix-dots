@@ -343,8 +343,10 @@ in
     jq
     ddcutil
     # nemo with the Mint default extensions (nemo-fileroller = Compress/Extract in the context menu,
-    # nemo-python) plus nemo-preview (select a file, press Space)
-    (nemo-with-extensions.override { extensions = [ nemo-preview ]; })
+    # nemo-python); Space previews images in imv (nemo/media.nix). nemo-preview is left out: it
+    # segfaults on Wayland.
+    nemo-with-extensions
+    imv
     dux-calendar
     pavucontrol
     iwgtk

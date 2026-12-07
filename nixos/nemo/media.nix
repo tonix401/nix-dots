@@ -115,6 +115,13 @@ let
         icon = "edit-clear";
         exts = of (lib.attrNames kinds);
       };
+      preview = {
+        name = "Preview";
+        comment = "Open the selected images big in imv";
+        exec = "${lib.getExe pkgs.imv} %F";
+        icon = "image-x-generic";
+        exts = of [ "image" "svg" "gif" ];
+      };
       view-metadata = {
         name = "View Metadata";
         comment = "Show everything exiftool finds";
@@ -129,7 +136,7 @@ let
       [Nemo Action]
       Name=${a.name}
       Comment=${a.comment}
-      Exec=${exe} ${a.args} %F
+      Exec=${a.exec or "${exe} ${a.args} %F"}
       Icon-Name=${a.icon}
       Selection=notnone
       Extensions=${lib.concatMapStrings (e: "${e};") a.exts}
@@ -141,6 +148,7 @@ let
   sep = n: { uuid = "separator-${toString n}"; type = "separator"; };
   convertLeaf = fmt: leaf "convert-to-${fmt}" (label fmt);
   tree.toplevel = [
+    (leaf "preview" "Preview" // { accelerator = "space"; })
     {
       uuid = "quick-convert";
       type = "submenu";
