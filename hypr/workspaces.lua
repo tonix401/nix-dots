@@ -44,7 +44,7 @@ function linked.assign()
     local s = linked.slots[m.name]
     if s == nil or taken[s] then
       local ws = m.active_workspace
-      s = ws and ws.id > 0 and slot_of(ws.id) or 0
+      s = ws and ws.id and ws.id > 0 and slot_of(ws.id) or 0
       while taken[s] do s = s + 1 end
     end
     taken[s] = true
@@ -52,7 +52,7 @@ function linked.assign()
     linked.slots[m.name] = s
   end
   for _, w in ipairs(hl.get_workspaces()) do
-    local s = w.id > 0 and w.monitor and slots[w.monitor.name]
+    local s = w.id and w.id > 0 and w.monitor and slots[w.monitor.name] -- special workspaces have no id
     if s and slot_of(w.id) ~= s then
       local id = s * 10 + linked.n(w.id)
       if not hl.get_workspace(id) then
@@ -95,12 +95,12 @@ end
 -- One step left or right, within 1-9.
 function linked.step(delta)
   local ws = hl.get_active_workspace()
-  local n = ws and ws.id > 0 and linked.n(ws.id) or 1
+  local n = ws and ws.id and ws.id > 0 and linked.n(ws.id) or 1
   hl.dispatch(hl.dsp.focus({ workspace = linked.here(math.max(1, math.min(9, n + delta))) }))
 end
 
 hl.on("workspace.active", function(w)
-  if busy or not w or w.id < 1 or not w.monitor then return end
+  if busy or not w or not w.id or w.id < 1 or not w.monitor then return end
   local s = linked.slots[w.monitor.name]
   if s == nil then
     linked.assign()
@@ -117,7 +117,7 @@ local function rearrange()
   hl.timer(function()
     linked.assign()
     local ws = hl.get_active_workspace()
-    if ws and ws.id > 0 then linked.show(linked.n(ws.id)) end
+    if ws and ws.id and ws.id > 0 then linked.show(linked.n(ws.id)) end
   end, { timeout = 300, type = "oneshot" })
 end
 hl.on("monitor.added", rearrange)
