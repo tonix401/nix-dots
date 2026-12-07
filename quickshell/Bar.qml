@@ -116,8 +116,12 @@ PanelWindow {
 
         // modules-center
         Workspaces {
+            id: workspaces
             anchors.horizontalCenter: parent.horizontalCenter
             screen: bar.screen
+        }
+        T3Agents {
+            anchors.left: workspaces.right
         }
 
         // modules-right

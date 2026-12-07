@@ -18,11 +18,19 @@
       url = "github:tonix401/desktop-goose/94a8042f33c862d4039a429fb26ed273393e7843";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # T3 Code from its GitHub source (pkgs/t3code.nix): nixpkgs' copy is far behind. Bump: change the tag, then
+    # `nix flake update t3code-src`.
+    t3code-src = {
+      url = "github:pingdotgg/t3code/v0.1.14";
+      flake = false;
+    };
     # Hermes Agent and Claude Code are installed with `nix profile`, not declared here.
   };
 
-  outputs = { nixpkgs, nixpkgs-unfree, home-manager, desktop-goose, ... }:
+  outputs = { nixpkgs, nixpkgs-unfree, home-manager, desktop-goose, t3code-src, ... }:
     let
+      # Keep in step with the tag in the t3code-src URL
+      t3code-version = "0.1.14";
       # A machine: the shared config plus hosts/<name>. nixos-rebuild --flake picks the one named
       # after the hostname.
       mkHost = name: nixpkgs.lib.nixosSystem {
@@ -37,6 +45,7 @@
             nixpkgs.flake.setNixPath = false;
             nix.registry.nixpkgs.flake = nixpkgs-unfree;
             nix.nixPath = [ "nixpkgs=${nixpkgs}" ];
+            nixpkgs.overlays = [ (final: _: { t3code-latest = import ./pkgs/t3code.nix { pkgs = final; src = t3code-src; version = t3code-version; }; }) ];
             home-manager.extraSpecialArgs.goose = desktop-goose.packages.${pkgs.stdenv.hostPlatform.system}.default;
           })
         ];

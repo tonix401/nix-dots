@@ -202,6 +202,49 @@ in
     Install.WantedBy = [ "graphical-session.target" ];
   };
 
+  # T3 Code server (pkgs/t3code.nix), reachable only on the tailnet address (port 3773). Pair clients with
+  # `t3 auth pairing create`; agents (claude, codex) come from the user/system profile.
+  systemd.user.services.t3code = {
+    Unit = {
+      Description = "T3 Code server";
+      After = [ "network-online.target" ];
+      Wants = [ "network-online.target" ];
+    };
+    Service = {
+      ExecStart = pkgs.writeShellScript "t3code-serve" ''
+        export T3CODE_HOST=$(${lib.getExe pkgs.tailscale} ip -4 | head -n1)
+        [ -n "$T3CODE_HOST" ] || exit 1
+        exec ${pkgs.t3code-latest}/bin/t3 serve
+      '';
+      Environment = [
+        "T3CODE_PORT=3773"
+        "T3CODE_TELEMETRY_ENABLED=false"
+        "DO_NOT_TRACK=1"
+        "PATH=%h/.nix-profile/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin"
+      ];
+      Restart = "always";
+      RestartSec = 5;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
+  # Reports whether a T3 agent is running here (port 3774, tailnet only); the bar's red dot
+  # (quickshell/modules/T3Agents.qml) polls it on nixbox and nixtop.
+  systemd.user.services.t3-status = {
+    Unit = {
+      Description = "T3 Code agent status for the bar";
+      After = [ "network-online.target" ];
+      Wants = [ "network-online.target" ];
+    };
+    Service = {
+      ExecStart = "${pkgs.python3}/bin/python3 ${./scripts/t3-status.py}";
+      Environment = [ "PATH=${lib.makeBinPath [ pkgs.tailscale ]}" ];
+      Restart = "always";
+      RestartSec = 5;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
   # Anki without the app: anki-connect-server serves the collection on AnkiConnect's API and syncs
   # it with AnkiWeb (pkgs/anki-connect-server.nix). Its settings and the AnkiWeb login are in
   # ~/.config/anki-connect-server/env (chmod 600, ANKICONNECT_COLLECTION_PATH, _PORT, _BIND,
@@ -269,6 +312,7 @@ in
   };
 
   home.packages = with pkgs; [
+    t3code-latest # T3 Code `t3` CLI/server, from GitHub (pkgs/t3code.nix)
     # hyprland ecosystem
     hyprlock
     hyprshutdown
