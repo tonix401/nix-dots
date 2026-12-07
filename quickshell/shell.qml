@@ -39,6 +39,8 @@ ShellRoot {
     readonly property int panelTop: Theme.barTop + Theme.barHeight + gap // the panels' top, under the bar
     // Bound so the Displays singleton starts at launch and applies a saved display profile right away.
     readonly property string displaySet: Displays.key
+    // Bound so volume locks hold from launch, not only once the sidebar has been opened.
+    readonly property var volumeLocks: VolumeLock.locks
 
     Variants {
         id: desktops

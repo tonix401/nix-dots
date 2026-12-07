@@ -172,19 +172,36 @@ ColumnLayout {
             }
         }
 
-        SliderRow {
-            glyph: channel.glyph
-            value: channel.node?.audio?.volume ?? 0
-            maximum: channel.maximum
-            opacity: channel.node?.audio?.muted ? 0.5 : 1
-            level: root.active ? channel.level : -1
-            onMoved: v => {
-                if (channel.node?.audio)
-                    channel.node.audio.volume = v;
+        // the lock keeps the volume where it is against every change (VolumeLock), this slider's too
+        readonly property bool locked: VolumeLock.locked(channel.node)
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 4
+
+            SliderRow {
+                glyph: channel.glyph
+                value: channel.node?.audio?.volume ?? 0
+                maximum: channel.maximum
+                opacity: channel.node?.audio?.muted ? 0.5 : 1
+                level: root.active ? channel.level : -1
+                onMoved: v => {
+                    if (channel.node?.audio && !channel.locked)
+                        channel.node.audio.volume = v;
+                }
+                onIconClicked: {
+                    if (channel.node?.audio)
+                        channel.node.audio.muted = !channel.node.audio.muted;
+                }
             }
-            onIconClicked: {
-                if (channel.node?.audio)
-                    channel.node.audio.muted = !channel.node.audio.muted;
+
+            GlyphButton {
+                size: 26
+                glyph: channel.locked ? 0xf023 : 0xf09c
+                fg: channel.locked ? Theme.primary : Theme.on_surface_variant
+                active: channel.locked
+                enabled: !!channel.node?.audio
+                onClicked: VolumeLock.toggle(channel.node)
             }
         }
 
