@@ -323,6 +323,34 @@ ShellRoot {
         }
     }
 
+    // Anki review popup (Anki.qml, AnkiPopup.qml; a fullscreen overlay while open): `qs ipc call anki toggle` / `open` / `close`, then
+    // `reveal` and `answer <1-4>` (again, hard, good, easy) to review without the mouse. It stays
+    // loaded, so it comes back where it was dragged to.
+    AnkiPopup {}
+
+    IpcHandler {
+        target: "anki"
+
+        function toggle(): void {
+            Anki.toggle();
+        }
+        function open(): void {
+            Anki.show();
+        }
+        function close(): void {
+            Anki.hide();
+        }
+        function next(): void {
+            Anki.next();
+        }
+        function reveal(): void {
+            Anki.reveal();
+        }
+        function answer(ease: int): bool {
+            return Anki.answer(ease);
+        }
+    }
+
     LazyLoader {
         active: Pet.testerOpen
         CatTester {}
