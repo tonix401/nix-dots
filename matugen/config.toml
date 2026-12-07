@@ -42,10 +42,12 @@ output_path = "~/.config/hypr/colors-hyprlock.conf"
 input_path = "~/.config/matugen/templates/colors.zsh"
 output_path = "~/.config/zsh/colors.zsh"
 
-[templates.nix-svg]
-input_path = "~/.config/matugen/templates/nix.svg"
-output_path = "~/.cache/box-dots/svgs/nix.svg"
-post_hook = "~/.config/matugen/scripts/svg-spin.py ~/.cache/box-dots/svgs/nix.svg ~/.config/fastfetch/nix.gif &>/dev/null &"
+# The fastfetch logo: the template is just the theme's colour, and the script draws the turning ASCII
+# NixOS logo in it, into the GIF fastfetch's kitty-icat plays.
+[templates.nix-ascii]
+input_path = "~/.config/matugen/templates/nix-ascii.color"
+output_path = "~/.cache/box-dots/svgs/nix-ascii.color"
+post_hook = "~/.config/matugen/scripts/ascii-spin.py ~/.cache/box-dots/svgs/nix-ascii.color ~/.config/fastfetch/nix.gif &>/dev/null &"
 
 [templates.penguin-svg]
 input_path = "~/.config/matugen/templates/penguin.svg"
