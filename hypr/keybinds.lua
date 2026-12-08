@@ -87,6 +87,7 @@ hl.bind("SUPER + ALT + W", boosted("chromium --incognito"), { desc = "Open brows
 -- ── Menus (Quickshell, ~/.config/quickshell/menus) ────────────────────────────
 hl.bind("SUPER + K",      exec("qs ipc call menu toggle keybinds"),  { desc = "Keybind reference" })
 hl.bind("SUPER + SPACE",  exec("qs ipc call menu toggle launcher"),  { desc = "App launcher" })
+hl.bind("XF86Calculator", exec("qs ipc call menu toggle calculator"), { locked = true, desc = "Calculator" })
 hl.bind("SUPER + ESCAPE", exec("qs ipc call menu toggle power"),     { desc = "Power menu" })
 hl.bind("SUPER + V",      exec("qs ipc call menu toggle clipboard"), { desc = "Clipboard history" })
 hl.bind("SUPER + PERIOD", exec("qs ipc call menu toggle symbols"),   { desc = "Symbol picker (emoji, nerd font, unicode)" })

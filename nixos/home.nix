@@ -287,6 +287,20 @@ in
     Install.WantedBy = [ "timers.target" ];
   };
 
+  # T3 Code server, bound to this machine's tailnet IP so mre (the hub) can link it with
+  # `t3 environment link`; pair with `t3 pair`. t3 itself is a nix profile app (~/Environments/t3code),
+  # not in this flake. Restarts until tailscale has brought the IP up.
+  systemd.user.services.t3code = {
+    Unit.Description = "T3 Code server on the tailnet";
+    Service = {
+      ExecStart = "%h/.nix-profile/bin/t3 serve --host 100.90.123.57 --port 3773 --no-browser";
+      WorkingDirectory = "%h";
+      Restart = "on-failure";
+      RestartSec = 10;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
   # Dark mode for everything that asks the portal (libadwaita, Qt 6.5+, Electron, browsers): the gtk
   # portal answers org.freedesktop.appearance color-scheme from this key.
   dconf.settings."org/gnome/desktop/interface" = {

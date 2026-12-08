@@ -330,6 +330,7 @@ PanelWindow {
                         font.family: Theme.uiFont
                         font.pixelSize: 17
                         onTextChanged: root.refilter()
+                        Component.onCompleted: text = Menus.query
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter

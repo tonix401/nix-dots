@@ -237,8 +237,9 @@ in
   services.power-profiles-daemon.enable = true;
   services.tailscale = {
     enable = true;
-    # Lets the quickshell bar run `tailscale up/down` without sudo
-    extraSetFlags = [ "--operator=tom" ];
+    # --operator lets the quickshell bar run `tailscale up/down` without sudo;
+    # --ssh turns on Tailscale SSH (access is governed by the tailnet ACL)
+    extraSetFlags = [ "--operator=tom" "--ssh" ];
   };
 
   # Removable drives: udisks2 mounts them, gvfs is what lets nemo list and mount them
