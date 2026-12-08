@@ -250,7 +250,16 @@ in
   hardware.i2c.enable = true;
 
   # Installs LocalSend and opens its port (53317) in the firewall
-  programs.localsend.enable = true;
+  # nixpkgs' 1.18.0 build misses zlib, so the binary fails with "libz.so.1: cannot open shared object file"
+  programs.localsend = {
+    enable = true;
+    package = pkgs.localsend.overrideAttrs (old: {
+      nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.patchelf ];
+      postFixup = (old.postFixup or "") + ''
+        patchelf --add-rpath ${pkgs.zlib}/lib $out/app/localsend/localsend_app
+      '';
+    });
+  };
 
   # Containers: rootless Podman with a docker CLI shim; the user's podman.socket (DOCKER_HOST in
   # home.nix) answers docker-API clients.
