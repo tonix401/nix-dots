@@ -154,6 +154,9 @@ in
     # %f is relative for the git CLI but absolute for libraries like gitoxide (starship's git_status),
     # so ls-files turns either form into the repo-relative path that git show needs.
     settings.filter.matugen.clean = ''git show "HEAD:$(git ls-files --full-name -- %f)"'';
+    settings.init.defaultBranch = "main";
+    # git push on a new branch creates the remote branch and tracks it, no --set-upstream needed
+    settings.push.autoSetupRemote = true;
   };
 
   # GitHub CLI; also git's credential helper for github.com, so git push uses the `gh auth login` token
