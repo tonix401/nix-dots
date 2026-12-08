@@ -7,15 +7,23 @@ flake="$HOME/nix-dots/nixos"
 export SUDO_ASKPASS="${SUDO_ASKPASS:-$HOME/.config/quickshell/scripts/askpass.sh}"
 
 action="${1:-switch}"
+
+# Builds come from a clean git tree, so every generation matches a commit (dry-build changes nothing, so it may run dirty).
+# This also catches new, untracked files, which the flake would leave out of the build.
+# Commit first; there is no override on purpose.
+# `update` checks first and then rewrites flake.lock, so that change is expected and not checked again.
+if [[ "$action" != dry-build ]]; then
+  dirty="$(git -C "$flake" status --porcelain --untracked-files=all)"
+  if [[ -n "$dirty" ]]; then
+    echo "nix-apply: $flake has uncommitted changes, commit them first:" >&2
+    echo "$dirty" >&2
+    exit 1
+  fi
+fi
+
 if [[ "$action" == update ]]; then
   nix flake update --flake "$flake"
   action=switch
-fi
-
-# The flake only sees files git knows about, so a new, unstaged file would be missing from the build
-if [[ -n "$(git -C "$flake" ls-files --others --exclude-standard)" ]]; then
-  echo "nix-apply: untracked files in $flake are left out of the build:" >&2
-  git -C "$flake" ls-files --others --exclude-standard >&2
 fi
 
 if [[ "$action" == build ]]; then
