@@ -154,7 +154,7 @@ in
   users.users.tom = {
     isNormalUser = true;
     description = "tom";
-    extraGroups = [ "wheel" "i2c" "vboxusers" ];
+    extraGroups = [ "wheel" "i2c" "vboxusers" "wireshark" ];
     # Lets the sddm user reach the wallpaper in ~/.cache (traverse only, no listing)
     homeMode = "711";
     shell = pkgs.zsh;
@@ -273,6 +273,12 @@ in
   # VirtualBox host (kernel modules + setuid wrappers) for the pfSense lab in ~/git/pfsense-lab.
   # A `nix profile` VirtualBox can't load vboxdrv, so it has to come from here.
   virtualisation.virtualbox.host.enable = true;
+
+  # Wireshark GUI; the module makes dumpcap capture-capable for members of the wireshark group
+  programs.wireshark = {
+    enable = true;
+    package = pkgs.wireshark;
+  };
 
   # Traffic dashboard with history at http://localhost:3000 (first login admin/admin, it asks for a new password)
   services.ntopng = {
