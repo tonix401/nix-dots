@@ -242,9 +242,6 @@ in
     extraSetFlags = [ "--operator=tom" "--ssh" ];
   };
 
-  # Per-app outbound firewall and traffic monitor: the daemon runs here, the GUI is opensnitch-ui
-  services.opensnitch.enable = true;
-
   # Removable drives: udisks2 mounts them, gvfs is what lets nemo list and mount them
   services.udisks2.enable = true;
   services.gvfs.enable = true;
@@ -277,6 +274,14 @@ in
   # A `nix profile` VirtualBox can't load vboxdrv, so it has to come from here.
   virtualisation.virtualbox.host.enable = true;
 
+  # Sniffnet captures with libpcap; the wrapper (/run/wrappers/bin/sniffnet) grants the capabilities so it runs without root
+  security.wrappers.sniffnet = {
+    source = "${pkgs.sniffnet}/bin/sniffnet";
+    capabilities = "cap_net_raw,cap_net_admin+eip";
+    owner = "root";
+    group = "root";
+  };
+
   environment.systemPackages = with pkgs; [
     sddmTheme
     git
@@ -284,7 +289,7 @@ in
     podman-compose
     nix-apply
     xxd
-    opensnitch-ui
+    sniffnet
     # claude-code and hermes-agent are installed with `nix profile`, not declared here.
   ];
 
