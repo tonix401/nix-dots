@@ -274,12 +274,11 @@ in
   # A `nix profile` VirtualBox can't load vboxdrv, so it has to come from here.
   virtualisation.virtualbox.host.enable = true;
 
-  # Sniffnet captures with libpcap; the wrapper (/run/wrappers/bin/sniffnet) grants the capabilities so it runs without root
-  security.wrappers.sniffnet = {
-    source = "${pkgs.sniffnet}/bin/sniffnet";
-    capabilities = "cap_net_raw,cap_net_admin+eip";
-    owner = "root";
-    group = "root";
+  # Traffic dashboard with history at http://localhost:3000 (first login admin/admin, it asks for a new password)
+  services.ntopng = {
+    enable = true;
+    interfaces = [ "any" ];
+    httpPort = 3000;
   };
 
   environment.systemPackages = with pkgs; [
@@ -289,7 +288,6 @@ in
     podman-compose
     nix-apply
     xxd
-    sniffnet
     # claude-code and hermes-agent are installed with `nix profile`, not declared here.
   ];
 
