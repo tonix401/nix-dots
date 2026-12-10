@@ -10,5 +10,7 @@
     "scm.inputFontFamily": "'JetBrainsMono Nerd Font'",
     "chat.editor.fontFamily": "'JetBrainsMono Nerd Font'",
     "explorer.confirmPasteNative": false,
-    "explorer.confirmDelete": false
+    "explorer.confirmDelete": false,
+    "explorer.confirmDragAndDrop": false,
+    "claudeCode.newLook": true
 }
