@@ -121,6 +121,17 @@ in
     power = { name = "Power Menu"; icon = "system-shutdown"; comment = "Shut down, reboot, lock or log out"; };
   };
 
+  # ntopng is a web UI (services.ntopng in common.nix), so the entry opens it in the default browser
+  xdg.desktopEntries.ntopng = {
+    name = "ntopng";
+    genericName = "Network Traffic Monitor";
+    comment = "Live and historical network traffic dashboard";
+    icon = "network-wired";
+    exec = "xdg-open http://localhost:3000";
+    terminal = false;
+    categories = [ "Network" "Monitor" ];
+  };
+
   # Shadows the profile's anki.desktop: ~/.local/share/applications beats every profile in XDG_DATA_DIRS,
   # while an xdg.desktopEntries one would land in the per-user profile, behind ~/.nix-profile.
   home.file.".local/share/applications/anki.desktop".text = ''
