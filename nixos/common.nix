@@ -242,6 +242,9 @@ in
     extraSetFlags = [ "--operator=tom" "--ssh" ];
   };
 
+  # Per-app outbound firewall and traffic monitor: the daemon runs here, the GUI is opensnitch-ui
+  services.opensnitch.enable = true;
+
   # Removable drives: udisks2 mounts them, gvfs is what lets nemo list and mount them
   services.udisks2.enable = true;
   services.gvfs.enable = true;
@@ -281,6 +284,7 @@ in
     podman-compose
     nix-apply
     xxd
+    opensnitch-ui
     # claude-code and hermes-agent are installed with `nix profile`, not declared here.
   ];
 
