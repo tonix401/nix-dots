@@ -14,7 +14,7 @@ let
   };
   of = names: lib.concatMap (k: kinds.${k}) names;
 
-  tools = with pkgs; [ ffmpeg imagemagick librsvg gifsicle exiftool libnotify gnupg ];
+  tools = with pkgs; [ ffmpeg imagemagick librsvg gifsicle exiftool libnotify gnupg coreutils ];
   nemo-media = pkgs.stdenv.mkDerivation {
     pname = "nemo-media";
     version = "1";

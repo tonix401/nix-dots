@@ -370,7 +370,7 @@ def encrypt(src, p):
                "--symmetric", "--cipher-algo", "AES256", "--compress-algo", "none", "-o", out, src],
          p["passphrase"].encode())
     if not p["keep"]:
-        src.unlink()
+        run(["shred", "--remove", src])
     return out
 
 
@@ -380,7 +380,7 @@ def decrypt(src, p):
     make(out, ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase-fd", "0",
                "--decrypt", "-o", out, src], p["passphrase"].encode())
     if not p["keep"]:
-        src.unlink()
+        run(["shred", "--remove", src])
     return out
 
 
@@ -642,7 +642,7 @@ def ask_encrypt(files, _):
     form = Form(title_for("Encrypt", files))
     pw = passphrase_entry(form, "Passphrase")
     again = passphrase_entry(form, "Repeat")
-    keep = form.check("Keep the original", True)
+    keep = form.check("Keep the original (off: shred it)", True)
     mismatch = Gtk.Label(xalign=0)
     mismatch.get_style_context().add_class("error")
     form.grid.attach(mismatch, 0, form.rows, 2, 1)
