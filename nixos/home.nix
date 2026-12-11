@@ -362,6 +362,7 @@ in
     # nemo-python); Space previews images in imv (nemo/media.nix). nemo-preview is left out: it
     # segfaults on Wayland.
     nemo-with-extensions
+    _7zz # file-roller shells out to 7zz for .7z and password-protected archives
     imv
     dux-calendar
     pavucontrol
