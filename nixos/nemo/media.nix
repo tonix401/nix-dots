@@ -1,6 +1,6 @@
 { config, lib, pkgs, ... }:
 
-# Nemo's right-click groups for media files: Quick Convert, Quick Edit and View Metadata.
+# Nemo's right-click groups for media files: Quick Convert, Quick Edit, Encryption and View Metadata.
 # nemo-media.py does the work. This file generates one .nemo_action per menu entry (its Extensions
 # line makes Nemo show the entry only for fitting files) and the actions-tree.json that nests them.
 let
@@ -14,7 +14,7 @@ let
   };
   of = names: lib.concatMap (k: kinds.${k}) names;
 
-  tools = with pkgs; [ ffmpeg imagemagick librsvg gifsicle exiftool libnotify ];
+  tools = with pkgs; [ ffmpeg imagemagick librsvg gifsicle exiftool libnotify gnupg ];
   nemo-media = pkgs.stdenv.mkDerivation {
     pname = "nemo-media";
     version = "1";
@@ -122,6 +122,20 @@ let
         icon = "image-x-generic";
         exts = of [ "image" "svg" "gif" ];
       };
+      encrypt = {
+        name = "Encrypt…";
+        comment = "Encrypt the selection with a passphrase (gpg, AES-256, no compression)";
+        args = "encrypt";
+        icon = "changes-prevent-symbolic";
+        exts = [ "nodirs" ];
+      };
+      decrypt = {
+        name = "Decrypt…";
+        comment = "Decrypt the selected .gpg files with their passphrase";
+        args = "decrypt";
+        icon = "changes-allow-symbolic";
+        exts = [ "gpg" ];
+      };
       view-metadata = {
         name = "View Metadata";
         comment = "Show everything exiftool finds";
@@ -174,6 +188,16 @@ let
         (leaf "edit-speed" "Speed / Duration…")
         (leaf "edit-compress" "Compress…")
         (leaf "edit-strip" "Strip Metadata")
+      ];
+    }
+    {
+      uuid = "encryption";
+      type = "submenu";
+      user-label = "Encryption";
+      user-icon = "changes-prevent-symbolic";
+      children = [
+        (leaf "encrypt" "Encrypt…")
+        (leaf "decrypt" "Decrypt…")
       ];
     }
     (leaf "view-metadata" "View Metadata")

@@ -1,5 +1,5 @@
 #!@python@
-"""Media actions for Nemo: convert, resize, speed, compress, strip and view metadata.
+"""Media actions for Nemo: convert, resize, speed, compress, strip, view metadata, encrypt and decrypt.
 
 The .nemo_action files that media.nix generates call
     nemo-media [--params JSON] <op> [fmt] FILES...
@@ -354,6 +354,36 @@ def strip(src, p):
     return out
 
 
+def gpg_out(src, name):
+    """`name` next to src; never an existing file (adds -2, -3, ... before the extension)."""
+    cand = src.with_name(name)
+    n = 2
+    while cand.exists():
+        cand = src.with_name(f"{Path(name).stem}-{n}{Path(name).suffix}")
+        n += 1
+    return cand
+
+
+def encrypt(src, p):
+    out = gpg_out(src, f"{src.name}.gpg")
+    make(out, ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase-fd", "0",
+               "--symmetric", "--cipher-algo", "AES256", "--compress-algo", "none", "-o", out, src],
+         p["passphrase"].encode())
+    if not p["keep"]:
+        src.unlink()
+    return out
+
+
+def decrypt(src, p):
+    name = src.name[:-4] if src.suffix.lower() == ".gpg" and len(src.name) > 4 else f"{src.name}.decrypted"
+    out = gpg_out(src, name)
+    make(out, ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase-fd", "0",
+               "--decrypt", "-o", out, src], p["passphrase"].encode())
+    if not p["keep"]:
+        src.unlink()
+    return out
+
+
 # ---- dialogs -----------------------------------------------------------------------------------
 
 class Form(Gtk.Dialog):
@@ -602,6 +632,42 @@ def ask_compress(files, _):
     return out
 
 
+def passphrase_entry(form, label):
+    entry = Gtk.Entry(visibility=False, activates_default=True, width_chars=28)
+    form.row(label, entry)
+    return entry
+
+
+def ask_encrypt(files, _):
+    form = Form(title_for("Encrypt", files))
+    pw = passphrase_entry(form, "Passphrase")
+    again = passphrase_entry(form, "Repeat")
+    keep = form.check("Keep the original", True)
+    mismatch = Gtk.Label(xalign=0)
+    mismatch.get_style_context().add_class("error")
+    form.grid.attach(mismatch, 0, form.rows, 2, 1)
+    while form.ask():
+        if not pw.get_text():
+            mismatch.set_text("Enter a passphrase")
+        elif pw.get_text() != again.get_text():
+            mismatch.set_text("The passphrases do not match")
+        else:
+            params = {"passphrase": pw.get_text(), "keep": keep.get_active()}
+            form.destroy()
+            return params
+    form.destroy()
+    return None
+
+
+def ask_decrypt(files, _):
+    form = Form(title_for("Decrypt", files))
+    pw = passphrase_entry(form, "Passphrase")
+    keep = form.check("Keep the encrypted file", True)
+    if not form.ask():
+        return None
+    return {"passphrase": pw.get_text(), "keep": keep.get_active()}
+
+
 # ---- metadata window ---------------------------------------------------------------------------
 
 def show_metadata(files):
@@ -733,6 +799,8 @@ OPS = {
     "speed": (speed, ask_speed, "Speed / duration"),
     "compress": (compress, ask_compress, "Compress"),
     "strip": (strip, None, "Strip metadata"),
+    "encrypt": (encrypt, ask_encrypt, "Encrypt"),
+    "decrypt": (decrypt, ask_decrypt, "Decrypt"),
 }
 
 
