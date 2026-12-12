@@ -168,6 +168,9 @@ in
     settings.init.defaultBranch = "main";
     # git push on a new branch creates the remote branch and tracks it, no --set-upstream needed
     settings.push.autoSetupRemote = true;
+    # The course GitLab uses an access token: `store` keeps it in ~/.git-credentials (plain text, mode 600)
+    # after the first `git fetch` asks for it. Only for this host, so github.com still uses gh.
+    settings.credential."https://gitlab.banzhaf.one".helper = "store";
   };
 
   # GitHub CLI; also git's credential helper for github.com, so git push uses the `gh auth login` token
