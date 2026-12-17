@@ -347,6 +347,9 @@ in
     # runtime for the knowledge vault's Claude hooks and qmd MCP server (.claude/scripts/*.ts)
     nodejs
 
+    # the voice assistant's agents are tabs of one herdr session (~/git/voice-assistant, mcp_voice.py start_agent)
+    herdr
+
     # menus, clipboard, screenshots
     grimblast
     slurp # region picker of the screen-share menu (quickshell/Share.qml)
