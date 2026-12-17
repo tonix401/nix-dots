@@ -2,393 +2,324 @@ import QtQuick
 import QtQuick.Layouts
 import qs
 
-// The voice assistant's card (Voice.qml), top to bottom:
-//   1. what it is doing now (orb, state, language and voice) and the power button,
-//   2. the conversation: what it heard and what it answers,
-//   3. the three things you do during a chat, as labelled buttons,
-//   4. settings: language, and the voice (a click lists them all).
-ColumnLayout {
+// The voice assistant (Voice.qml) as loose pieces on a transparent window, no card behind them:
+//   left:  its face, the cat (VoiceCat.qml; a click on it interrupts), under it three round buttons (new
+//          chat, mute, power). The mic lights up and pulses with the level while speech is detected.
+//          Voice and language are not set here: the model changes them itself (set_voice, set_language),
+//   right: what you said, and below it what it answers, each in a bubble as big as its text.
+// There is no state title: the cat shows it (thinking, asleep while muted or loading), and the boxes say it
+// while there is nothing to show.
+Item {
     id: root
+
+    // for the window's input mask: the pieces, not the empty space around them
+    readonly property alias pieces: leftColumn
+    readonly property alias chatView: thread
+    readonly property alias workingBubble: working
 
     readonly property bool on: Voice.connected
     readonly property bool muted: Voice.muted
     readonly property string state: Voice.state
-    property bool picking: false
+    readonly property bool busy: on && (state === "speaking" || state === "thinking")
+    // Speech is being picked up (a short hold bridges the gaps between words)
+    property bool micActive: false
+    readonly property bool listeningNow: micActive && on && !muted
 
-    readonly property color stateColor: {
-        if (!on)
-            return Theme.outline;
-        if (state === "error")
-            return Theme.error;
-        if (muted)
-            return Theme.outline;
-        if (state === "speaking")
-            return Theme.tertiary;
-        if (state === "thinking" || state === "compacting" || state === "loading")
-            return Theme.secondary;
-        return Theme.primary;
-    }
-    readonly property string stateTitle: {
-        if (!on)
+    // What the first bubble says when it isn't what you said: a status, or nothing (then it is hidden)
+    readonly property string hint: {
+        if (!on || state === "loading")
             return "Loading models…";
         if (state === "error")
             return "Something went wrong";
-        if (state === "loading")
-            return "Loading models…";
         if (muted)
-            return "Muted";
-        return ({
-                listening: "Listening",
-                thinking: "Thinking…",
-                speaking: "Speaking",
-                compacting: "Compacting…"
-            })[state] ?? state;
+            return "The microphone is off.";
+        return "";
     }
+    // Your words stay in the bubble until two minutes pass without speech, a reply or thinking
+    property bool heardShown: false
 
-    readonly property var accents: ({
-            a: "US",
-            b: "UK",
-            d: "DE",
-            z: "中文"
-        })
-    readonly property var languages: [
-        {
-            code: "en",
-            name: "English"
-        },
-        {
-            code: "zh",
-            name: "中文"
-        },
-        {
-            code: "de",
-            name: "Deutsch"
+    implicitWidth: layout.implicitWidth
+    implicitHeight: layout.implicitHeight
+
+    Connections {
+        target: Voice
+
+        function onHearingChanged() {
+            if (Voice.hearing) {
+                release.stop();
+                root.micActive = true;
+            } else {
+                release.restart();
+            }
         }
-    ]
-
-    function languageName(code) {
-        return languages.find(l => l.code === code)?.name ?? code;
     }
 
-    // "af_heart" -> "Heart"
-    function voiceName(id) {
-        if (!id)
-            return "";
-        const name = id.slice(3);
-        return name[0].toUpperCase() + name.slice(1);
+    Connections {
+        target: Voice
+
+        function onHeardChanged() {
+            root.heardShown = Voice.heard !== "";
+            if (Voice.heard !== "") {
+                chat.append({
+                    "mine": true,
+                    "text": Voice.heard,
+                    "born": Date.now()
+                });
+                root.trimChat();
+            } else {
+                chat.clear(); // heard is only emptied by a reset (new chat)
+            }
+            quiet.restart();
+        }
+        function onReplyChanged() {
+            // the reply of the turn is the last message and grows as it is written
+            if (Voice.reply !== "") {
+                const last = chat.count - 1;
+                if (last >= 0 && !chat.get(last).mine) {
+                    chat.setProperty(last, "text", Voice.reply);
+                    chat.setProperty(last, "born", Date.now());
+                } else {
+                    chat.append({
+                        "mine": false,
+                        "text": Voice.reply,
+                        "born": Date.now()
+                    });
+                    root.trimChat();
+                }
+            }
+            quiet.restart();
+        }
+        function onConnectedChanged() {
+            chat.clear(); // the daemon went away or came back: a new session
+        }
+        function onStateChanged() {
+            if (Voice.state !== "listening")
+                quiet.restart();
+        }
+        function onHearingChanged() {
+            if (Voice.hearing)
+                quiet.restart();
+        }
     }
 
-    // "af_heart" -> "Heart · US · female"
-    function label(id) {
-        if (!id)
-            return "";
-        return voiceName(id) + "  ·  " + (accents[id[0]] ?? "") + "  ·  " + (id[1] === "f" ? "female" : "male");
+    Timer {
+        id: quiet
+
+        interval: 120000
+        onTriggered: root.heardShown = false
     }
 
-    spacing: 14
+    // Every bubble lives for a minute (a reply that is still being written stays)
+    Timer {
+        interval: 1000
+        running: chat.count > 0
+        repeat: true
+        onTriggered: {
+            const now = Date.now();
+            for (let i = chat.count - 1; i >= 0; i--)
+                if (now - chat.get(i).born > 60000)
+                    chat.remove(i);
+        }
+    }
 
-    onOnChanged: if (!on)
-        picking = false
+    // At most five bubbles: the oldest go
+    function trimChat() {
+        while (chat.count > 5)
+            chat.remove(0);
+    }
 
-    // ---- 1. status ----------------------------------------------------------------------------
+    // The conversation, oldest first; new messages are added at the end
+    ListModel {
+        id: chat
+    }
+
+    Timer {
+        id: release
+
+        interval: 350
+        onTriggered: root.micActive = false
+    }
+
     RowLayout {
-        Layout.fillWidth: true
+        id: layout
+
+        anchors.fill: parent
         spacing: 14
 
-        // The orb: the mic level while listening, a slow pulse while speaking or thinking.
-        Item {
-            Layout.preferredWidth: 56
-            Layout.preferredHeight: 56
-
-            Rectangle {
-                id: halo
-
-                anchors.centerIn: parent
-                width: 26 + (root.state === "listening" && !root.muted ? Voice.level * 30 : 0)
-                height: width
-                radius: width / 2
-                color: Qt.alpha(root.stateColor, 0.28)
-                scale: 1
-
-                Behavior on width {
-                    NumberAnimation {
-                        duration: 90
-                    }
-                }
-
-                SequentialAnimation on scale {
-                    running: root.on && root.state === "speaking"
-                    loops: Animation.Infinite
-                    onRunningChanged: if (!running)
-                        halo.scale = 1
-
-                    NumberAnimation {
-                        to: 1.45
-                        duration: 520
-                        easing.type: Easing.InOutSine
-                    }
-                    NumberAnimation {
-                        to: 1
-                        duration: 520
-                        easing.type: Easing.InOutSine
-                    }
-                }
-            }
-
-            Rectangle {
-                id: core
-
-                anchors.centerIn: parent
-                width: 26
-                height: 26
-                radius: 13
-                color: root.stateColor
-
-                SequentialAnimation on opacity {
-                    running: root.on && (root.state === "thinking" || root.state === "compacting" || root.state === "loading") || !root.on
-                    loops: Animation.Infinite
-                    onRunningChanged: if (!running)
-                        core.opacity = 1
-
-                    NumberAnimation {
-                        to: 0.35
-                        duration: 650
-                        easing.type: Easing.InOutSine
-                    }
-                    NumberAnimation {
-                        to: 1
-                        duration: 650
-                        easing.type: Easing.InOutSine
-                    }
-                }
-            }
-        }
-
+        // ---- left: the face, the buttons, the voice ------------------------------------------
         ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 2
+            id: leftColumn
 
-            Text {
-                Layout.fillWidth: true
-                text: root.stateTitle
-                elide: Text.ElideRight
-                color: Theme.on_surface
-                font.family: Theme.uiFont
-                font.pixelSize: 20
-                font.weight: Font.Medium
-            }
-            // the current voice; a click lists them all
+            Layout.fillHeight: true
+            Layout.preferredWidth: 158
+            spacing: 10
+
+            // the cat and the buttons sit at the bottom: they stay put while the chat grows upward
             Item {
-                Layout.fillWidth: true
-                Layout.preferredHeight: subtitle.implicitHeight + 6
-                visible: root.on
+                Layout.fillHeight: true
+            }
 
-                Row {
-                    id: subtitle
+            VoiceCat {
+                size: 152
+                Layout.alignment: Qt.AlignHCenter
 
-                    spacing: 6
-
-                    Text {
-                        text: root.voiceName(Voice.voice)
-                        color: subtitleMouse.containsMouse || root.picking ? Theme.primary : Theme.on_surface_variant
-                        font.family: Theme.uiFont
-                        font.pixelSize: 14
-                    }
-                    Text {
-                        text: Theme.g(root.picking ? 0xf0143 : 0xf0140)
-                        color: subtitleMouse.containsMouse || root.picking ? Theme.primary : Theme.on_surface_variant
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 14
-                    }
-                }
-
+                // a click on the cat cuts the reply off
                 MouseArea {
-                    id: subtitleMouse
-
                     anchors.fill: parent
-                    hoverEnabled: true
+                    enabled: root.busy
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.picking = !root.picking
+                    onClicked: Voice.send("interrupt")
                 }
             }
-        }
 
-        // the language it listens and speaks, small; the switch for it is below
-        Rectangle {
-            visible: root.on && Voice.language !== ""
-            implicitWidth: languageTag.implicitWidth + 14
-            implicitHeight: 22
-            radius: 11
-            color: Theme.surface_container_highest
-
-            Text {
-                id: languageTag
-
-                anchors.centerIn: parent
-                text: ({
-                        en: "EN",
-                        zh: "中文",
-                        de: "DE"
-                    })[Voice.language] ?? Voice.language.toUpperCase()
-                color: Theme.on_surface_variant
-                font.family: Theme.uiFont
-                font.pixelSize: 12
-                font.weight: Font.Medium
-            }
-
-            // a click switches to the next language
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                enabled: Voice.state !== "loading"
-                onClicked: {
-                    const i = root.languages.findIndex(l => l.code === Voice.language);
-                    Voice.send("language " + root.languages[(i + 1) % root.languages.length].code);
-                }
-            }
-        }
-
-        GlyphButton {
-            glyph: 0xf0425 // power
-            size: 40
-            fg: root.on ? Theme.primary : Theme.on_surface_variant
-            onClicked: Voice.power()
-        }
-    }
-
-    // the voices, opened by a click on the subtitle
-    ListView {
-        id: voiceList
-
-        Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(contentHeight, 220)
-        Layout.topMargin: -4
-        visible: root.picking
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        model: Voice.voices
-
-        // the current voice is in view when the list opens
-        onVisibleChanged: if (visible)
-            positionViewAtIndex(Math.max(0, Voice.voices.indexOf(Voice.voice)), ListView.Contain)
-
-        delegate: Rectangle {
-            id: choice
-
-            required property string modelData
-            readonly property bool selected: modelData === Voice.voice
-
-            width: ListView.view.width
-            height: 36
-            radius: 10
-            color: selected ? Qt.alpha(Theme.primary, 0.16) : choiceMouse.containsMouse ? Theme.surface_container_high : "transparent"
-
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                x: 12
-                text: root.label(choice.modelData)
-                color: choice.selected ? Theme.primary : Theme.on_surface
-                font.family: Theme.uiFont
-                font.pixelSize: 15
-                font.weight: choice.selected ? Font.Medium : Font.Normal
-            }
-
-            MouseArea {
-                id: choiceMouse
-
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    Voice.send("voice " + choice.modelData);
-                    root.picking = false;
-                }
-            }
-        }
-    }
-
-    // ---- 2. conversation ----------------------------------------------------------------------
-    Rectangle {
-        Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(talk.implicitHeight, 200) + 24
-        visible: root.on
-        radius: 14
-        color: Theme.surface_container
-
-        Flickable {
-            id: scroller
-
-            anchors.fill: parent
-            anchors.margins: 12
-            contentHeight: talk.implicitHeight
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-
-            // a long reply scrolls along as it is written
-            onContentHeightChanged: if (contentHeight > height)
-                contentY = contentHeight - height
-
-            ColumnLayout {
-                id: talk
-
-                width: scroller.width
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
                 spacing: 10
 
-                Text {
-                    Layout.fillWidth: true
-                    visible: Voice.heard === "" && Voice.reply === ""
-                    text: root.muted ? "The microphone is off." : "Say something…"
-                    color: Theme.on_surface_variant
-                    font.family: Theme.uiFont
-                    font.pixelSize: 16
+                FloatButton {
+                    glyph: 0xf0709 // restart: a new chat
+                    enabled: root.on
+                    onClicked: Voice.send("reset")
                 }
-                Text {
-                    Layout.fillWidth: true
-                    visible: Voice.heard !== ""
-                    text: Voice.heard
-                    wrapMode: Text.Wrap
-                    color: Theme.on_surface_variant
-                    font.family: Theme.uiFont
-                    font.pixelSize: 15
-                    font.italic: true
+                // the mic: an outline while it listens, filled and lit, with a halo that follows the level,
+                // while speech is detected; red and crossed out when muted
+                Item {
+                    implicitWidth: 46
+                    implicitHeight: 46
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 46 + 6 + (root.listeningNow ? Voice.level * 16 : 0)
+                        height: width
+                        radius: width / 2
+                        color: Qt.alpha(Theme.primary, 0.25)
+                        opacity: root.listeningNow ? 1 : 0
+
+                        Behavior on width {
+                            NumberAnimation {
+                                duration: 90
+                            }
+                        }
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: 150
+                            }
+                        }
+                    }
+                    FloatButton {
+                        anchors.centerIn: parent
+                        glyph: root.muted ? 0xf036d : root.listeningNow ? 0xf036c : 0xf036e // mic off / mic / mic outline
+                        tint: root.muted ? Theme.error : Theme.primary
+                        toggled: root.muted || root.listeningNow
+                        enabled: root.on
+                        onClicked: Voice.send("toggle_mute")
+                    }
                 }
-                Text {
-                    Layout.fillWidth: true
-                    visible: Voice.reply !== ""
-                    text: Voice.reply
-                    wrapMode: Text.Wrap
-                    color: Theme.on_surface
-                    font.family: Theme.uiFont
-                    font.pixelSize: 17
-                    lineHeight: 1.15
+                FloatButton {
+                    glyph: 0xf0425 // power
+                    fg: root.on ? Theme.primary : Theme.on_surface_variant
+                    onClicked: Voice.power()
                 }
             }
         }
-    }
 
-    // ---- 3. actions ---------------------------------------------------------------------------
-    RowLayout {
-        Layout.fillWidth: true
-        visible: root.on
-        spacing: 8
+        // ---- right: what you said, what it answers; each bubble is as big as its text -------------
+        ColumnLayout {
+            Layout.fillHeight: true
+            Layout.preferredWidth: 300
+            spacing: 10
 
-        ActionButton {
-            glyph: root.muted ? 0xf036d : 0xf036c // mic off / mic
-            text: root.muted ? "Unmute" : "Mute"
-            tint: Theme.error
-            toggled: root.muted
-            onClicked: Voice.send("toggle_mute")
-        }
-        ActionButton {
-            glyph: 0xf04db // stop
-            text: "Stop"
-            enabled: root.state === "speaking" || root.state === "thinking"
-            onClicked: Voice.send("interrupt")
-        }
-        ActionButton {
-            glyph: 0xf0709 // restart
-            text: "New chat"
-            onClicked: Voice.send("reset")
+            Item {
+                Layout.fillHeight: true
+            }
+
+            Bubble {
+                Layout.alignment: Qt.AlignLeft
+                visible: chat.count === 0 && root.hint !== ""
+                text: root.hint
+                textColor: Theme.on_surface_variant
+                pixelSize: 16
+            }
+
+            // a chat: oldest message on top, the view stays at the newest
+            Flickable {
+                id: thread
+
+                // `pad` of room around the bubbles, so the clip does not cut their shadows off
+                readonly property int pad: 16
+
+                Layout.preferredWidth: 300 + 2 * pad
+                Layout.leftMargin: -pad
+                Layout.bottomMargin: -pad
+                visible: chat.count > 0
+                implicitHeight: Math.min(contentHeight, 380 + 2 * pad)
+                contentHeight: messages.implicitHeight + 2 * pad
+                interactive: contentHeight > height
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                // a bubble is never cut off at the top: the oldest go until the rest fit
+                onContentHeightChanged: {
+                    if (chat.count > 1 && contentHeight > 380 + 2 * pad)
+                        chat.remove(0);
+                    contentY = Math.max(0, contentHeight - height);
+                }
+
+                Column {
+                    id: messages
+
+                    x: thread.pad
+                    y: thread.pad
+                    width: 300
+                    spacing: 10
+
+                    Repeater {
+                        model: chat
+
+                        Bubble {
+                            // yours on the right, the assistant's on the left, each with its point at the bottom;
+                            // the narrower maximum leaves a gap on the other side
+                            x: model.mine ? messages.width - width : 0
+                            tail: model.mine ? "right" : "left"
+                            maxTextWidth: 240
+                            text: model.text
+                            italic: model.mine
+                            pixelSize: 16
+                            maxTextHeight: model.mine ? 68 : 320
+                            follow: !model.mine
+                        }
+                    }
+                }
+            }
+
+            // while it works without a sound: what it is doing (a tool call), or that it is thinking
+            Bubble {
+                id: working
+
+                Layout.alignment: Qt.AlignLeft
+                visible: root.on && (Voice.activity !== "" || (Voice.state === "thinking" && Voice.reply === "") || Voice.state === "compacting")
+                text: (Voice.activity !== "" ? Voice.activity : Voice.state === "compacting" ? "Tidying up" : "Thinking") + " …"
+                textColor: Theme.on_surface_variant
+                pixelSize: 16
+
+                SequentialAnimation on opacity {
+                    running: working.visible
+                    loops: Animation.Infinite
+                    onRunningChanged: if (!running)
+                        working.opacity = 1
+
+                    NumberAnimation {
+                        to: 0.5
+                        duration: 800
+                        easing.type: Easing.InOutSine
+                    }
+                    NumberAnimation {
+                        to: 1
+                        duration: 800
+                        easing.type: Easing.InOutSine
+                    }
+                }
+            }
         }
     }
 }

@@ -24,6 +24,14 @@ Singleton {
     property string language: "" // en | zh | de
     property string voice: ""
     property var voices: []
+    // The card's cat (VoiceCat.qml): the emotion the model tagged ("" = none), motions as an event
+    // (motionSeq counts them), and [active, open, wide, round] of the voice being heard.
+    property string emotion: ""
+    property string motion: ""
+    property int motionSeq: 0
+    property var mouth: [0, 0, 0, 0]
+    property bool hearing: false // the mic is picking up speech right now
+    property string activity: "" // what it does while silent (a tool call), e.g. "Searching the web"
 
     function send(cmd) {
         if (!connected)
@@ -51,6 +59,10 @@ Singleton {
             heard = reply = language = voice = "";
             voices = [];
             level = 0;
+            emotion = motion = "";
+            mouth = [0, 0, 0, 0];
+            hearing = false;
+            activity = "";
         }
     }
 
@@ -65,6 +77,12 @@ Singleton {
             level = s.level;
             language = s.language;
             voice = s.voice;
+            emotion = s.emotion ?? "";
+            motion = s.motion ?? "";
+            motionSeq = s.motion_seq ?? 0;
+            mouth = s.mouth ?? [0, 0, 0, 0];
+            hearing = s.hearing ?? false;
+            activity = s.activity ?? "";
             if (s.voices.length !== voices.length)
                 voices = s.voices;
         } catch (e) {}
