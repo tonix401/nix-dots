@@ -95,6 +95,7 @@ hl.bind("SUPER + P",      exec("qs ipc call menu toggle wallpaper"), { desc = "W
 hl.bind("SUPER + SHIFT + P", exec("qs ipc call menu toggle display"), { desc = "Display arrangement" })
 hl.bind("SUPER + D",      exec("qs ipc call widgets toggle"),        { desc = "Toggle desktop widgets" })
 hl.bind("SUPER + A",      exec("qs ipc call anki toggle"),           { desc = "Anki review" })
+hl.bind("SUPER + M",      exec("qs ipc call voice power"),           { desc = "Voice assistant on/off" })
 
 -- Kitty Cam's soundboard (~/.config/kitty-cam): pads 1–9 into the call, 0 stops them.
 -- Only where Kitty Cam is linked (not on the NixOS laptop); bound anyway if Lua can't check.

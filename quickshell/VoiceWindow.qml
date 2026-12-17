@@ -1,82 +1,93 @@
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
-import Quickshell.Wayland
+import Quickshell.Io
 import qs
 import qs.components
 
-// The voice assistant's floating card (controls in components/VoiceControls.qml): above the windows,
-// dragged by any empty part of the card, and only there while the assistant is on or starting (power
-// it with `qs ipc call voice power`, SUPER+M). It appears on the screen that has focus at that moment
-// and stays there; the position is remembered (Settings.voiceX / voiceY, relative to that screen).
-PanelWindow {
+// The voice assistant's floating card (controls in components/VoiceControls.qml): a normal floating
+// Hyprland window, shown while the assistant is on or starting (power it with `qs ipc call voice power`,
+// SUPER+M). Dragging an empty part of the card asks the compositor to move it (startSystemMove), so
+// Hyprland does the moving; the position is read back when the pointer leaves and put back on the next
+// start (Settings.voiceX / voiceY). The window rule (float, pinned, no border) is in hypr/windowrules.lua.
+FloatingWindow {
     id: root
 
-    readonly property int cardWidth: 300
+    readonly property string windowTitle: "voice-assistant"
     readonly property bool wanted: Voice.connected || Voice.starting
-    property var home: null // the screen it opened on
 
-    screen: home
-    visible: wanted && home !== null
-    anchors {
-        top: true
-        left: true
-    }
-    margins.left: x
-    margins.top: y
-    implicitWidth: cardWidth
-    implicitHeight: card.implicitHeight
-    exclusiveZone: 0
-    exclusionMode: ExclusionMode.Normal
+    title: windowTitle
+    visible: wanted
     color: "transparent"
-    WlrLayershell.layer: WlrLayer.Top
-    WlrLayershell.namespace: "quickshell-voice"
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    implicitWidth: 400
+    implicitHeight: card.implicitHeight
+    minimumSize: Qt.size(implicitWidth, implicitHeight)
+    maximumSize: Qt.size(implicitWidth, implicitHeight)
 
-    // Unset (-1) puts it at the top right, under the bar.
-    property real x: Settings.voiceX >= 0 ? Settings.voiceX : (home?.width ?? 0) - cardWidth - 16
-    property real y: Settings.voiceY >= 0 ? Settings.voiceY : 56
+    // The same rule as hypr/windowrules.lua, so the card also works before that is applied. Rules are
+    // read when a window maps, so it takes effect from the next time the card appears.
+    Component.onCompleted: Quickshell.execDetached(["hyprctl", "eval", `hl.window_rule({ name = "quickshell-voice", match = { title = "^${windowTitle}$" }, float = true, pin = true, no_initial_focus = true, border_size = 0, no_shadow = true })`])
 
-    onWantedChanged: {
-        if (wanted && home === null)
-            home = Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0] ?? null;
-        else if (!wanted)
-            home = null; // the next start follows the focus again
+    // Where Hyprland has put the window: [x, y] in layout coordinates.
+    function savePosition() {
+        locate.running = true;
+    }
+
+    onVisibleChanged: {
+        if (visible && Settings.voiceX >= 0)
+            place.restart();
+        else if (!visible)
+            savePosition();
+    }
+
+    // The window has to be mapped before it can be moved.
+    Timer {
+        id: place
+        interval: 250
+        onTriggered: Quickshell.execDetached(["hyprctl", "dispatch", `hl.dsp.window.move({ x = ${Settings.voiceX}, y = ${Settings.voiceY}, window = "title:^${root.windowTitle}$" })`])
+    }
+
+    Process {
+        id: locate
+        command: ["sh", "-c", `hyprctl clients -j | jq -c '.[] | select(.title == "${root.windowTitle}") | .at'`]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const at = JSON.parse(text.trim());
+                    if (at[0] !== Settings.voiceX || at[1] !== Settings.voiceY) {
+                        Settings.set("voiceX", at[0], false);
+                        Settings.set("voiceY", at[1]);
+                    }
+                } catch (e) {}
+            }
+        }
     }
 
     Rectangle {
         id: card
 
-        width: parent.width
-        implicitHeight: controls.implicitHeight + 24
-        radius: 16
+        anchors.fill: parent
+        implicitHeight: controls.implicitHeight + 36
+        radius: 22
         color: Theme.surface_container_low
         border.width: 1
         border.color: Theme.outline_variant
 
         MouseArea {
-            property point grab
-
             anchors.fill: parent
-            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.ArrowCursor
-            onPressed: mouse => grab = Qt.point(mouse.x, mouse.y)
-            onPositionChanged: mouse => {
-                if (!pressed || !root.home)
-                    return;
-                // the window moves with the pointer, so mouse.x is already relative to the new spot
-                const x = root.x + mouse.x - grab.x, y = root.y + mouse.y - grab.y;
-                Settings.set("voiceX", Math.round(Math.max(0, Math.min(root.home.width - root.width, x))), false);
-                Settings.set("voiceY", Math.round(Math.max(0, Math.min(root.home.height - root.height, y))), false);
-            }
-            onReleased: Settings.save()
+            onPressed: root.startSystemMove()
+        }
+
+        HoverHandler {
+            onHoveredChanged: if (!hovered)
+                root.savePosition()
         }
 
         VoiceControls {
             id: controls
 
-            x: 12
-            y: 12
-            width: parent.width - 24
+            x: 18
+            y: 18
+            width: parent.width - 36
         }
     }
 }

@@ -20,6 +20,10 @@ Singleton {
     property string heard: ""
     property string reply: ""
     property real level: 0
+    property bool bargein: true
+    property string language: "" // en | zh | de
+    property string voice: ""
+    property var voices: []
 
     function send(cmd) {
         if (!connected)
@@ -44,7 +48,8 @@ Singleton {
             giveUp.stop();
         } else {
             state = "off";
-            heard = reply = "";
+            heard = reply = language = voice = "";
+            voices = [];
             level = 0;
         }
     }
@@ -54,9 +59,14 @@ Singleton {
             const s = JSON.parse(line);
             state = s.state;
             muted = s.muted;
+            bargein = s.bargein;
             heard = s.heard;
             reply = s.reply;
             level = s.level;
+            language = s.language;
+            voice = s.voice;
+            if (s.voices.length !== voices.length)
+                voices = s.voices;
         } catch (e) {}
     }
 
@@ -76,10 +86,10 @@ Singleton {
         }
     }
 
-    // Dials while the daemon is coming up, and now and then to notice one started from a terminal.
+    // Dials while the daemon is coming up, and every few seconds otherwise, to notice one started from a terminal.
     Timer {
         interval: root.starting ? 1000 : 5000
-        running: !root.connected && (root.starting || Sidebar.open)
+        running: !root.connected
         repeat: true
         triggeredOnStart: true
         onTriggered: {

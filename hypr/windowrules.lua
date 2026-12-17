@@ -40,6 +40,18 @@ hl.layer_rule({
   no_anim = true,
 })
 
+-- The voice assistant's card (quickshell/VoiceWindow.qml): a floating window on every workspace, drawn without Hyprland's border and shadow; it also registers this rule itself at startup
+hl.window_rule({
+  name  = "quickshell-voice",
+  match = { title = "^voice-assistant$" },
+
+  float            = true,
+  pin              = true,
+  no_initial_focus = true,
+  border_size      = 0,
+  no_shadow        = true,
+})
+
 -- File Roller's progress popups (Compress/Extract from Nemo's context menu via nemo-fileroller)
 hl.window_rule({
   name  = "fileroller-progress-float",

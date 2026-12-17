@@ -117,6 +117,7 @@ ShellRoot {
     // Notification toasts, and the right-hand drawer (screen edge, or the bell / media block / clock).
     NotificationPopups {}
     SidePanel {}
+    VoiceWindow {}
 
     // Software dimming below the backlight minimum: a click-through black layer over everything.
     Variants {
@@ -154,6 +155,22 @@ ShellRoot {
         }
         function temperature(kelvin: int): void {
             Monitor.setTemperature(kelvin);
+        }
+    }
+
+    // Voice assistant (Voice.qml): `qs ipc call voice power` (SUPER+M) starts or quits it; it is shown as a floating card, VoiceWindow.qml; `mute` toggles the mic,
+    // `interrupt` cuts the reply off.
+    IpcHandler {
+        target: "voice"
+
+        function power(): void {
+            Voice.power();
+        }
+        function mute(): void {
+            Voice.send("toggle_mute");
+        }
+        function interrupt(): void {
+            Voice.send("interrupt");
         }
     }
 

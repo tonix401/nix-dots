@@ -14,13 +14,22 @@ Singleton {
     property bool kittyCats: true
     property bool barGif: true
     property bool extrasOpen: true
+    property real voiceX: -1 // the voice card's position on its screen (VoiceWindow); -1 until it is moved
+    property real voiceY: -1
 
-    function set(key, value) {
+    function set(key, value, write = true) {
         root[key] = value;
+        if (write)
+            save();
+    }
+
+    function save() {
         state.setText(JSON.stringify({
             kittyCats: root.kittyCats,
             barGif: root.barGif,
-            extrasOpen: root.extrasOpen
+            extrasOpen: root.extrasOpen,
+            voiceX: root.voiceX,
+            voiceY: root.voiceY
         }) + "\n");
     }
 
@@ -35,6 +44,8 @@ Singleton {
                 root.kittyCats = s.kittyCats ?? true;
                 root.barGif = s.barGif ?? true;
                 root.extrasOpen = s.extrasOpen ?? true;
+                root.voiceX = s.voiceX ?? -1;
+                root.voiceY = s.voiceY ?? -1;
             } catch (e) {}
         }
     }

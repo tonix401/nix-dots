@@ -13,7 +13,7 @@ Rectangle {
     signal clicked
 
     Layout.fillWidth: true
-    Layout.preferredWidth: 1 // all four equally wide
+    Layout.preferredWidth: 1 // all equally wide
     Layout.preferredHeight: 64
     radius: 14
     color: toggled ? Qt.alpha(tint, 0.2) : actionMouse.containsMouse && enabled ? Theme.surface_container_high : Theme.surface_container
