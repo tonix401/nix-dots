@@ -61,6 +61,8 @@ hl.config({
     disable_hyprland_logo   = true,
     -- shown until awww-daemon has drawn the wallpaper (the first ~2 s after login), instead of black
     background_color        = Colors.background,
+    -- no "Application Not Responding" popup: it was always obvious or wrong
+    enable_anr_dialog       = false,
   },
   ecosystem = {
     no_update_news = true,
