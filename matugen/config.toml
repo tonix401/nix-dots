@@ -70,3 +70,8 @@ output_path = "~/.hermes/skins/matugen.yaml"
 input_path = "~/.config/matugen/templates/fcitx5-theme.conf"
 output_path = "~/.local/share/fcitx5/themes/matugen/theme.conf"
 post_hook = "fcitx5 -r &>/dev/null &"
+
+# Midnight Commander reads skins from ~/.local/share/mc/skins; `skin=matugen` in ~/.config/mc/ini selects it.
+[templates.mc-skin]
+input_path = "~/.config/matugen/templates/mc-skin.ini"
+output_path = "~/.local/share/mc/skins/matugen.ini"
