@@ -57,6 +57,27 @@
       "sing": true,
       "keys": { "ear-l.perk": 0.4, "ear-r.perk": 0.4 },
       "show": ["shades"]
+    },
+    "thinking": {
+      "variants": { "body": "slim", "eyes": "open", "mouth": "none" },
+      "keys": { "ear-l.perk": 0.7, "ear-r.flat": 0.2 },
+      "transforms": { "head": { "rot": -5 } }
+    },
+    "sad": {
+      "variants": { "body": "slim", "eyes": "open", "mouth": "none" },
+      "keys": { "ear-l.flat": 0.8, "ear-r.flat": 0.8 },
+      "transforms": { "eyes": { "sy": 0.8 }, "head": { "ty": 2 } }
+    },
+    "confused": {
+      "variants": { "body": "slim", "eyes": "wide", "mouth": "none" },
+      "keys": { "ear-l.perk": 0.8, "ear-r.flat": 0.6 },
+      "transforms": { "head": { "rot": 6 } }
+    },
+    "laugh": {
+      "variants": { "body": "slim", "eyes": "squint", "mouth": "open" },
+      "sing": true,
+      "show": ["cheeks"],
+      "motion": "bob"
     }
   }
 }
