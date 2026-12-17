@@ -479,7 +479,8 @@ var CatEngine = (function () {
             first: true,
             cur: {},
             motion: "", motionCount: 0, motionStart: 0,
-            nextBlink: 2, blinkStart: -10,
+            nextBlink: 2, blinkStart: -10, blinkLen: 0.16, // s a blink takes
+            blinkClosed: false, // blink by fading to the `closed` eyes instead of squashing them (a squashed eye breaks up on the turned 3D head)
             nextTwitch: 6, twitchStart: -10, twitchSide: "l",
             nextTilt: rand(5, 12), tiltStart: -10, tiltDir: 1,
             nextYawn: 0, yawnStart: -10, yawnGate: 0, // sleepy yawns; yawnGate fades one out if the cat stops being sleepy
@@ -592,10 +593,13 @@ var CatEngine = (function () {
             st.blinkStart = t;
             st.nextBlink = t + (Math.random() < 0.15 ? 0.3 : rand(3, 7));
         }
-        var bp = (t - st.blinkStart) / (st.expression === "sleepy" ? 0.5 : 0.16);
+        var bp = (t - st.blinkStart) / (st.expression === "sleepy" ? 0.5 : st.blinkLen);
         var blinkable = eyes === "open" || eyes === "wide" || eyes === "sparkle";
         var blink = idle && blinkable && bp < 1 ? (bp < 0.4 ? 1 - 0.9 * bp / 0.4 : 0.1 + 0.9 * (bp - 0.4) / 0.6) : 1;
         blink = lerp(blink, 1, st.trackBlink ? T : 0); // a tracked face blinks for itself
+        var lidsShut = st.blinkClosed && idle && blinkable && bp > 0.1 && bp < 0.75;
+        if (st.blinkClosed)
+            blink = 1;
 
         if (t >= st.nextTwitch) {
             st.twitchStart = t;
@@ -685,6 +689,8 @@ var CatEngine = (function () {
                 c.keys[key] = snap ? kg : ease(or(c.keys[key], kg), kg, dt, 0.22);
             }
             var chosen = or(e.variants[name], Object.keys(part.variants)[0]);
+            if (lidsShut && (name === "eye-l" || name === "eye-r"))
+                chosen = "closed";
             for (var v in part.variants) {
                 var vg = v === chosen ? 1 : 0;
                 c.variants[v] = snap ? vg : ease(or(c.variants[v], vg), vg, dt, 0.12);

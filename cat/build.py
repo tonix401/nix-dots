@@ -28,7 +28,7 @@ import model3d
 HERE = Path(__file__).resolve().parent
 NS = "{http://www.w3.org/2000/svg}"
 COLOR_TAG = "{{colors.primary.dark.hex}}"
-QML_ENGINE = Path.home() / ".config/quickshell/components/CatEngine.js"
+QML_ENGINE = HERE.parent / "quickshell/components/CatEngine.js"  # the repo's copy: ~/.config/quickshell is a read-only store link
 KITTY_CAM = HERE.parent / "kitty-cam/web/cat"  # Kitty Cam (../kitty-cam) bundles its own copy of the cat
 SOLID_ATTRS = ("depth", "lift", "billboard", "sweep")  # the 3D head's attributes (SPEC.md)
 KAPPA = 0.5522847498  # control-point distance for a quarter ellipse
