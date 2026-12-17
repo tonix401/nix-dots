@@ -156,7 +156,7 @@ Scope {
                         }
                     }
 
-                    // shell extras that cost CPU while shown (Settings.qml) and the desktop goose,
+                    // shell extras that cost CPU while shown (Settings.qml), the voice assistant and the desktop goose,
                     // under a header that folds them away
                     Island {
                         MouseArea {
@@ -195,15 +195,21 @@ Scope {
 
                             Toggle {
                                 glyph: 0xf011b // cat
-                                label: Settings.kittyCats ? "Kitty cats on" : "Kitty cats off"
+                                label: Settings.kittyCats ? "Cats on" : "Cats off"
                                 active: Settings.kittyCats
                                 onClicked: Settings.set("kittyCats", !Settings.kittyCats)
                             }
                             Toggle {
                                 glyph: 0xf0d78 // gif box
-                                label: Settings.barGif ? "Bar GIF on" : "Bar GIF off"
+                                label: Settings.barGif ? "GIF on" : "GIF off"
                                 active: Settings.barGif
                                 onClicked: Settings.set("barGif", !Settings.barGif)
+                            }
+                            Toggle {
+                                glyph: 0xf036c // mic: the voice assistant; off stops its whole process
+                                label: Voice.connected || Voice.starting ? "Voice on" : "Voice off"
+                                active: Voice.connected || Voice.starting
+                                onClicked: Voice.power()
                             }
                             Toggle {
                                 glyph: 0xf01e5 // duck
