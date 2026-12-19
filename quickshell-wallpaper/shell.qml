@@ -5,16 +5,20 @@ import qs
 
 // Animated ASCII wallpaper, a Quickshell instance of its own (`qs -p ~/.config/quickshell-wallpaper`)
 // so a stalled video or shader can't freeze the bar. Off by default: awww's image shows until
-//   qs -p ~/.config/quickshell-wallpaper ipc call wallpaper set rain|plasma|flow|/path/to/video.mp4
-// Remembered across restarts.
+//   qs -p ~/.config/quickshell-wallpaper ipc call wallpaper set <effect>|/path/to/video.mp4
+// then `style ramp|edges|braille|blocks`, `colors palette|source`, `setFps <n>`, `brightness <x>`.
+// `status` lists the effects and styles. Remembered across restarts.
 ShellRoot {
     id: root
 
-    readonly property var effects: ["rain", "plasma", "flow"]
+    readonly property var effects: ["rain", "plasma", "flow", "fire", "life", "stars", "tunnel", "metaballs", "donut"]
+    readonly property var styles: ["ramp", "edges", "braille", "blocks"]
     property string effect: ""
     property string video: ""
     property int fps: 30
     property int colorMode: 0
+    property int style: 0
+    property real gain: 1.25
 
     Variants {
         model: Quickshell.screens
@@ -24,6 +28,8 @@ ShellRoot {
             videoFile: root.video
             fps: root.fps
             colorMode: root.colorMode
+            style: root.style
+            gain: root.gain
         }
     }
 
@@ -32,7 +38,9 @@ ShellRoot {
             effect: effect,
             video: video,
             fps: fps,
-            colorMode: colorMode
+            colorMode: colorMode,
+            style: styles[style],
+            gain: gain
         }) + "\n");
     }
 
@@ -66,12 +74,29 @@ ShellRoot {
             root.colorMode = mode === "source" ? 1 : 0;
             root.save();
         }
+        // how the cells are drawn: ramp, edges, braille or blocks
+        function style(name: string): void {
+            root.style = Math.max(0, root.styles.indexOf(name));
+            root.save();
+        }
+        // brightness multiplier, e.g. "1.5" for dark videos
+        function brightness(x: string): void {
+            const g = parseFloat(x);
+            if (g > 0) {
+                root.gain = Math.min(4, g);
+                root.save();
+            }
+        }
         function status(): string {
             return JSON.stringify({
                 effect: root.effect,
                 video: root.video,
                 fps: root.fps,
                 colors: root.colorMode ? "source" : "palette",
+                style: root.styles[root.style],
+                brightness: root.gain,
+                effects: root.effects,
+                styles: root.styles,
                 covered: Covered.monitors
             });
         }
@@ -89,6 +114,8 @@ ShellRoot {
                 root.video = s.video ?? "";
                 root.fps = s.fps ?? 30;
                 root.colorMode = s.colorMode ?? 0;
+                root.style = Math.max(0, root.styles.indexOf(s.style ?? "ramp"));
+                root.gain = s.gain ?? 1.25;
             } catch (e) {}
         }
     }

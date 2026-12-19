@@ -31,7 +31,7 @@ float fbm(vec2 p) {
 }
 
 void main() {
-    vec2 p = floor(qt_TexCoord0 * grid) * vec2(1.0, aspect) / grid.x * 16.0;
+    vec2 p = qt_TexCoord0 * grid * vec2(1.0, aspect) / grid.x * 16.0;
     float t = time * 0.08;
     vec2 w = vec2(fbm(p + t), fbm(p + vec2(5.2, 1.3) - t));
     float v = fbm(p + 3.0 * w + vec2(t * 2.0, 0.0));

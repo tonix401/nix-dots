@@ -11,7 +11,7 @@ layout(std140, binding = 0) uniform buf {
 };
 
 void main() {
-    vec2 p = floor(qt_TexCoord0 * grid) * vec2(1.0, aspect) / grid.x * 26.0;
+    vec2 p = qt_TexCoord0 * grid * vec2(1.0, aspect) / grid.x * 26.0;
     float t = time * 0.35;
     float v = sin(p.x + t) + sin((p.y + t) * 0.8) + sin((p.x + p.y + t) * 0.6);
     vec2 q = p + vec2(sin(t * 0.7), cos(t * 0.5)) * 3.0;
