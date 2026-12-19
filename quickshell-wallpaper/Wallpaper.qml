@@ -155,11 +155,14 @@ PanelWindow {
     }
     onRunningChanged: syncPlayer()
 
+    // The command is set here, not bound: a binding may still hold the old path when this runs.
     function prepare() {
         prepared = "";
         prep.running = false;
-        if (videoFile)
-            prep.running = true;
+        if (!videoFile)
+            return;
+        prep.command = ["bash", Quickshell.shellDir + "/scripts/prepare-video.sh", videoFile, String(cols), String(rows), String(screen.width), String(screen.height)];
+        prep.running = true;
     }
     onVideoFileChanged: prepare()
     onColsChanged: prepare()
@@ -168,7 +171,6 @@ PanelWindow {
 
     Process {
         id: prep
-        command: ["bash", Quickshell.shellDir + "/scripts/prepare-video.sh", win.videoFile, String(win.cols), String(win.rows), String(win.screen.width), String(win.screen.height)]
         stdout: StdioCollector {
             onStreamFinished: win.prepared = text.trim()
         }
