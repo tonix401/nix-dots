@@ -6,6 +6,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Widgets
 import qs
+import qs.components
 
 // Wallpaper picker (SUPER+P): a scrollable grid of every wallpaper (most recently applied first,
 // optionally narrowed by a color-direction filter); typing switches to a searchable list.
@@ -25,7 +26,7 @@ PanelWindow {
     readonly property string animDir: home + "/.config/quickshell-wallpaper"
     readonly property string videoPreviewDir: home + "/.cache/box-dots/wallpaper-videos"
     readonly property var videoExtensions: [".mp4", ".webm", ".mkv", ".mov"]
-    readonly property var effects: ["rain", "plasma", "flow"]
+    readonly property var effects: anim.effects ?? [] // the wallpaper instance lists them in its status
 
     property var wallpapers: [] // {stem, path}
     property var recent: [] // stems, most recently applied first
@@ -39,13 +40,25 @@ PanelWindow {
                     path: e,
                     kind: "effect"
                 })), ...videos]
-    property var anim: ({}) // the wallpaper instance's status: {effect, video, fps, colors}
+    property var anim: ({}) // the wallpaper instance's status: {effect, video, fps, colors, style, brightness, effects}
     readonly property string animActive: anim.effect || anim.video || "" // effect name or video path
     property int previewRev: 0 // bumped when new video thumbnails exist, so tiles reload them
+    property string openDropdown: "" // the animated-settings dropdown that is open, if any
 
     function setAnimated(a) {
         animated = a;
+        openDropdown = "";
         refilter();
+    }
+
+    function toggleDropdown(name) {
+        openDropdown = openDropdown === name ? "" : name;
+    }
+
+    // a dropdown pick: tell the wallpaper instance and close the list
+    function animSet(args, change) {
+        animCall(args, change);
+        openDropdown = "";
     }
 
     function isCurrent(w) {
@@ -98,7 +111,8 @@ PanelWindow {
             const i = order.indexOf(animated ? w.path : w.stem);
             return i === -1 ? order.length : i;
         };
-        return filtered.slice().sort((a, b) => rank(a) - rank(b));
+        // the list position breaks ties, so equally ranked wallpapers keep their order
+        return filtered.map((w, i) => [w, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(e => e[0]);
     }
 
     property var results: []
@@ -203,6 +217,7 @@ PanelWindow {
 
         MouseArea {
             anchors.fill: parent // keep clicks inside from closing the menu
+            onClicked: root.openDropdown = "" // but close an open dropdown
         }
 
         ColumnLayout {
@@ -255,7 +270,9 @@ PanelWindow {
                         Keys.onPressed: event => {
                             const k = event.key;
                             const count = root.searching ? root.results.length : root.ordered.length;
-                            if (k === Qt.Key_Escape) {
+                            if (k === Qt.Key_Escape && root.openDropdown !== "") {
+                                root.openDropdown = "";
+                            } else if (k === Qt.Key_Escape) {
                                 Menus.close();
                             } else if (k === Qt.Key_Tab && (event.modifiers & Qt.ControlModifier)) {
                                 root.setAnimated(!root.animated);
@@ -335,78 +352,88 @@ PanelWindow {
                 }
             }
 
-            // ── animated: colour and frame-rate chips, in place of the direction filter ──
+            // ── animated: style, colours, frame rate and brightness, in place of the direction filter ──
             RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 30
                 visible: root.animated
+                z: 10 // an open list lies over the grid
                 spacing: 8
 
-                Repeater {
-                    model: [
+                Dropdown {
+                    icon: 0xf09a8 // text
+                    value: root.anim.style ?? "ramp"
+                    options: [
+                        {
+                            label: "Ramp",
+                            value: "ramp"
+                        },
+                        {
+                            label: "Edges",
+                            value: "edges"
+                        },
+                        {
+                            label: "Braille",
+                            value: "braille"
+                        },
+                        {
+                            label: "Blocks",
+                            value: "blocks"
+                        }
+                    ]
+                    open: root.openDropdown === "style"
+                    onToggle: root.toggleDropdown("style")
+                    onPicked: v => root.animSet(["style", v], {
+                            style: v
+                        })
+                }
+
+                Dropdown {
+                    icon: 0xf03d8 // palette
+                    value: root.anim.colors ?? "palette"
+                    options: [
                         {
                             label: "Theme colours",
-                            on: root.anim.colors !== "source",
-                            args: ["colors", "palette"],
-                            change: {
-                                colors: "palette"
-                            }
+                            value: "palette"
                         },
                         {
                             label: "Own colours",
-                            on: root.anim.colors === "source",
-                            args: ["colors", "source"],
-                            change: {
-                                colors: "source"
-                            }
-                        },
-                        ...[15, 30, 60].map(n => ({
-                                    label: `${n} fps`,
-                                    on: (root.anim.fps ?? 30) === n,
-                                    args: ["setFps", String(n)],
-                                    change: {
-                                        fps: n
-                                    }
-                                }))
+                            value: "source"
+                        }
                     ]
+                    open: root.openDropdown === "colors"
+                    onToggle: root.toggleDropdown("colors")
+                    onPicked: v => root.animSet(["colors", v], {
+                            colors: v
+                        })
+                }
 
-                    Rectangle {
-                        id: animChip
+                Dropdown {
+                    icon: 0xf04c5 // speedometer
+                    value: root.anim.fps ?? 30
+                    options: [15, 30, 60].map(n => ({
+                                label: `${n} fps`,
+                                value: n
+                            }))
+                    open: root.openDropdown === "fps"
+                    onToggle: root.toggleDropdown("fps")
+                    onPicked: v => root.animSet(["setFps", String(v)], {
+                            fps: v
+                        })
+                }
 
-                        required property var modelData
-                        readonly property bool hovered: animChipMouse.containsMouse
-
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        implicitHeight: 30
-                        radius: 15
-                        color: modelData.on ? Qt.alpha(Theme.primary, 0.28) : hovered ? Qt.alpha(Theme.primary, 0.14) : Theme.surface_container_high
-                        border.width: modelData.on ? 1.5 : 0
-                        border.color: Theme.primary
-
-                        Behavior on color {
-                            ColorAnimation {
-                                duration: 120
-                            }
-                        }
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: animChip.modelData.label
-                            color: animChip.modelData.on || animChip.hovered ? Theme.on_surface : Theme.on_surface_variant
-                            font.family: Theme.uiFont
-                            font.pixelSize: 12
-                            font.weight: animChip.modelData.on ? Font.DemiBold : Font.Normal
-                        }
-
-                        MouseArea {
-                            id: animChipMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.animCall(animChip.modelData.args, animChip.modelData.change)
-                        }
-                    }
+                Dropdown {
+                    icon: 0xf00df // brightness-6
+                    value: root.anim.brightness ?? 1.25
+                    options: [0.75, 1, 1.25, 1.5, 2, 3].map(g => ({
+                                label: `${Math.round(g * 100)} %`,
+                                value: g
+                            }))
+                    open: root.openDropdown === "brightness"
+                    onToggle: root.toggleDropdown("brightness")
+                    onPicked: v => root.animSet(["brightness", String(v)], {
+                            brightness: v
+                        })
                 }
             }
 
