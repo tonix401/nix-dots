@@ -813,6 +813,9 @@ PanelWindow {
         }
     }
 
+    // new videos get their ASCII copies made in the background now, so picking one starts at once
+    Component.onCompleted: Quickshell.execDetached(["qs", "-p", animDir, "ipc", "call", "wallpaper", "prepareAll"])
+
     // what the wallpaper instance plays; the menu opens on the animated set while one is on
     Process {
         id: animStatus
