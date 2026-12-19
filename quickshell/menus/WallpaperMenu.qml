@@ -10,6 +10,8 @@ import qs
 // Wallpaper picker (SUPER+P): a scrollable grid of every wallpaper (most recently applied first,
 // optionally narrowed by a color-direction filter); typing switches to a searchable list.
 // Applying sets it with awww, updates the current-wallpaper files and re-themes with matugen.
+// The toggle in the search bar (or Ctrl+Tab) switches to the animated ones: the ASCII effects and the
+// videos in the wallpaper folder, played by the quickshell-wallpaper instance over awww.
 PanelWindow {
     id: root
 
@@ -20,10 +22,41 @@ PanelWindow {
     readonly property string previewDir: home + "/.cache/box-dots/wallpaper-previews"
     readonly property string helpers: home + "/.config/hypr/scripts/helpers"
     readonly property var extensions: [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tiff"]
+    readonly property string animDir: home + "/.config/quickshell-wallpaper"
+    readonly property string videoPreviewDir: home + "/.cache/box-dots/wallpaper-videos"
+    readonly property var videoExtensions: [".mp4", ".webm", ".mkv", ".mov"]
+    readonly property var effects: ["rain", "plasma", "flow"]
 
     property var wallpapers: [] // {stem, path}
     property var recent: [] // stems, most recently applied first
     property string current: "" // stem of the wallpaper in use
+
+    // ── animated wallpapers ──
+    property bool animated: false // which set the menu shows
+    property var videos: [] // {stem, path, kind: "video"}
+    readonly property var animatedItems: [...effects.map(e => ({
+                    stem: e,
+                    path: e,
+                    kind: "effect"
+                })), ...videos]
+    property var anim: ({}) // the wallpaper instance's status: {effect, video, fps, colors}
+    readonly property string animActive: anim.effect || anim.video || "" // effect name or video path
+    property int previewRev: 0 // bumped when new video thumbnails exist, so tiles reload them
+
+    function setAnimated(a) {
+        animated = a;
+        refilter();
+    }
+
+    function isCurrent(w) {
+        return w.kind ? animActive === w.path : animActive === "" && w.stem === current;
+    }
+
+    // `qs ipc call wallpaper <args>` on the wallpaper instance; `change` is merged into `anim` right away.
+    function animCall(args, change) {
+        Quickshell.execDetached(["qs", "-p", animDir, "ipc", "call", "wallpaper", ...args]);
+        anim = Object.assign({}, anim, change);
+    }
 
     readonly property bool searching: search.text.trim() !== ""
 
@@ -55,14 +88,14 @@ PanelWindow {
     }
 
     // Wallpapers left after the color-direction filter; search then ranks within this set.
-    readonly property var filtered: activeDirection === "" ? wallpapers : wallpapers.filter(w => paletteFor(w.stem)?.direction === activeDirection)
+    readonly property var filtered: animated ? animatedItems : activeDirection === "" ? wallpapers : wallpapers.filter(w => paletteFor(w.stem)?.direction === activeDirection)
 
     // All filtered wallpapers, current then most-recently-applied first, the rest in list order — the
     // browse grid scrolls through this whole set, so there's no cap here unlike a typical "top 9".
     readonly property var ordered: {
-        const order = [current, ...recent];
+        const order = animated ? [animActive] : [current, ...recent];
         const rank = w => {
-            const i = order.indexOf(w.stem);
+            const i = order.indexOf(animated ? w.path : w.stem);
             return i === -1 ? order.length : i;
         };
         return filtered.slice().sort((a, b) => rank(a) - rank(b));
@@ -79,6 +112,15 @@ PanelWindow {
     }
 
     function apply(w) {
+        if (w.kind) {
+            // Effects draw in the current theme's colours, so only a video re-themes (from its thumbnail).
+            animCall(["set", w.path], {});
+            if (w.kind === "video")
+                Quickshell.execDetached(["matugen", "image", `${videoPreviewDir}/${w.stem}.png`, "--prefer", "saturation"]);
+            Menus.close();
+            return;
+        }
+        animCall(["off"], {}); // the static image shows once the animated one is hidden
         // use the resized copy when prepare-wallpaper-files.py made one; matugen reads the small preview ($6), which
         // is ~10x faster and gives the same palette on most wallpapers.
         // Each step's exit is logged to wallpaper-apply.log in ms since the click/Enter ($5), to chase slow transitions.
@@ -98,15 +140,24 @@ PanelWindow {
     }
 
     // small monitor-shaped copy from prepare-wallpaper-files.py; the full-size one takes ~60ms each to decode
+    // effects have a frame committed in quickshell-wallpaper/previews, videos one from video-previews.sh
     function preview(w) {
+        if (w.kind === "effect")
+            return `file://${animDir}/previews/${w.stem}.png`;
+        if (w.kind === "video")
+            return `file://${videoPreviewDir}/${w.stem}.png?${previewRev}`;
         return `file://${previewDir}/${w.stem}.png`;
     }
 
     function setWallpapers(text) {
-        const names = text.split("\n").filter(n => extensions.some(ext => n.toLowerCase().endsWith(ext)));
-        wallpapers = names.sort().map(name => ({
-                    stem: name.replace(/\.[^.]*$/, ""),
-                    path: `${sourceDir}/${name}`
+        const names = text.split("\n").sort();
+        const entry = name => ({
+                stem: name.replace(/\.[^.]*$/, ""),
+                path: `${sourceDir}/${name}`
+            });
+        wallpapers = names.filter(n => extensions.some(ext => n.toLowerCase().endsWith(ext))).map(entry);
+        videos = names.filter(n => videoExtensions.some(ext => n.toLowerCase().endsWith(ext))).map(n => Object.assign(entry(n), {
+                    kind: "video"
                 }));
     }
 
@@ -206,6 +257,8 @@ PanelWindow {
                             const count = root.searching ? root.results.length : root.ordered.length;
                             if (k === Qt.Key_Escape) {
                                 Menus.close();
+                            } else if (k === Qt.Key_Tab && (event.modifiers & Qt.ControlModifier)) {
+                                root.setAnimated(!root.animated);
                             } else if (k === Qt.Key_Return || k === Qt.Key_Enter) {
                                 const list = root.searching ? root.results : root.ordered;
                                 if (list[root.selected])
@@ -230,6 +283,130 @@ PanelWindow {
                             event.accepted = true;
                         }
                     }
+
+                    // static | animated (Ctrl+Tab)
+                    Rectangle {
+                        Layout.preferredWidth: 72
+                        Layout.preferredHeight: 32
+                        radius: 16
+                        color: Theme.surface_container_highest
+
+                        Rectangle {
+                            x: root.animated ? 36 : 0
+                            width: 36
+                            height: 32
+                            radius: 16
+                            color: Theme.primary
+
+                            Behavior on x {
+                                NumberAnimation {
+                                    duration: 140
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                        }
+
+                        Repeater {
+                            model: [Theme.g(0xf02e9), Theme.g(0xf05d8)] // image, animation
+
+                            Text {
+                                required property string modelData
+                                required property int index
+                                readonly property bool on: root.animated === (index === 1)
+
+                                x: index * 36
+                                width: 36
+                                height: 32
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                text: modelData
+                                color: on ? Theme.on_primary : Theme.on_surface_variant
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 17
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.setAnimated(index === 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── animated: colour and frame-rate chips, in place of the direction filter ──
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 30
+                visible: root.animated
+                spacing: 8
+
+                Repeater {
+                    model: [
+                        {
+                            label: "Theme colours",
+                            on: root.anim.colors !== "source",
+                            args: ["colors", "palette"],
+                            change: {
+                                colors: "palette"
+                            }
+                        },
+                        {
+                            label: "Own colours",
+                            on: root.anim.colors === "source",
+                            args: ["colors", "source"],
+                            change: {
+                                colors: "source"
+                            }
+                        },
+                        ...[15, 30, 60].map(n => ({
+                                    label: `${n} fps`,
+                                    on: (root.anim.fps ?? 30) === n,
+                                    args: ["setFps", String(n)],
+                                    change: {
+                                        fps: n
+                                    }
+                                }))
+                    ]
+
+                    Rectangle {
+                        id: animChip
+
+                        required property var modelData
+                        readonly property bool hovered: animChipMouse.containsMouse
+
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        implicitHeight: 30
+                        radius: 15
+                        color: modelData.on ? Qt.alpha(Theme.primary, 0.28) : hovered ? Qt.alpha(Theme.primary, 0.14) : Theme.surface_container_high
+                        border.width: modelData.on ? 1.5 : 0
+                        border.color: Theme.primary
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: 120
+                            }
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: animChip.modelData.label
+                            color: animChip.modelData.on || animChip.hovered ? Theme.on_surface : Theme.on_surface_variant
+                            font.family: Theme.uiFont
+                            font.pixelSize: 12
+                            font.weight: animChip.modelData.on ? Font.DemiBold : Font.Normal
+                        }
+
+                        MouseArea {
+                            id: animChipMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.animCall(animChip.modelData.args, animChip.modelData.change)
+                        }
+                    }
                 }
             }
 
@@ -239,6 +416,7 @@ PanelWindow {
 
                 Layout.fillWidth: true
                 Layout.preferredHeight: 30
+                visible: !root.animated
                 spacing: 8
 
                 Repeater {
@@ -405,9 +583,29 @@ PanelWindow {
                         }
                     }
 
+                    // animated tiles: what kind (ASCII effect or video)
+                    Rectangle {
+                        visible: !!tile.modelData.kind
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.margins: panel.cellGap / 2 + 6
+                        width: 22
+                        height: 22
+                        radius: 11
+                        color: Qt.alpha(Theme.surface, 0.85)
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: Theme.g(tile.modelData.kind === "video" ? 0xf040a : 0xf05d8) // play, animation
+                            color: Theme.primary
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 13
+                        }
+                    }
+
                     // current-wallpaper badge
                     Rectangle {
-                        visible: tile.modelData.stem === root.current
+                        visible: root.isCurrent(tile.modelData)
                         anchors.right: parent.right
                         anchors.top: parent.top
                         anchors.margins: panel.cellGap / 2 + 6
@@ -496,7 +694,7 @@ PanelWindow {
 
                             Image {
                                 anchors.fill: parent
-                                source: `file://${root.thumbDir}/${row.modelData.stem}.png`
+                                source: row.modelData.kind ? root.preview(row.modelData) : `file://${root.thumbDir}/${row.modelData.stem}.png`
                                 fillMode: Image.PreserveAspectCrop
                                 sourceSize.width: 56
                                 asynchronous: true
@@ -571,6 +769,32 @@ PanelWindow {
         stdout: StdioCollector {
             onStreamFinished: if (text !== "")
                 root.setWallpapers(text)
+        }
+    }
+
+    // thumbnails for new videos; tiles reload theirs once it made any
+    Process {
+        running: true
+        command: ["bash", root.animDir + "/scripts/video-previews.sh", root.sourceDir, root.videoPreviewDir]
+        stdout: StdioCollector {
+            onStreamFinished: if (text !== "")
+                root.previewRev++
+        }
+    }
+
+    // what the wallpaper instance plays; the menu opens on the animated set while one is on
+    Process {
+        id: animStatus
+        running: true
+        command: ["qs", "-p", root.animDir, "ipc", "call", "wallpaper", "status"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    root.anim = JSON.parse(text);
+                    if (root.animActive !== "")
+                        root.setAnimated(true);
+                } catch (e) {}
+            }
         }
     }
 
