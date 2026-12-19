@@ -1,6 +1,7 @@
 import QtQuick
 import QtMultimedia
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import qs
@@ -8,7 +9,8 @@ import qs
 // One screen's animated wallpaper, drawn as text in three GPU passes. The source (an effect shader or
 // a video) renders at 2x4 pixels per glyph cell; the cells pass averages that to one pixel per cell;
 // the ascii shader fills the screen in the chosen style (ramp, edges, braille, blocks). Nothing is
-// drawn while the desktop is covered, and effects tick at `fps` instead of the monitor's refresh rate.
+// drawn while the desktop is covered (unless `keepPlaying`), and effects tick at `fps` instead of the
+// monitor's refresh rate.
 // Hidden while off, so awww's image shows. Raw videos (style 4) play in mpvpaper instead: it hands
 // NVDEC frames straight to the GPU (~4% CPU at 4K, against 13-23% through Qt), and this window hides.
 PanelWindow {
@@ -23,9 +25,10 @@ PanelWindow {
     property real gain: 1.25 // brightness
     property string videoDir: "" // prepared in the background by prepare-all.sh
     property int prepareRequest: 0 // bumped to prepare the folder's videos again
+    property bool keepPlaying: false // go on while windows cover the desktop, instead of pausing
 
     readonly property bool active: effect !== "" || videoFile !== ""
-    readonly property bool running: active && !Covered.covered(screen)
+    readonly property bool running: active && (keepPlaying || !Covered.covered(screen))
     readonly property bool rawVideo: style === 4 && videoFile !== "" // played by mpvpaper
     readonly property string ramp: " .:-=+*#%@"
     readonly property string atlasGlyphs: ramp + "|/-\\" // the edge glyphs follow the ramp
@@ -40,6 +43,11 @@ PanelWindow {
     readonly property int detailW: cols * 2
     readonly property int detailH: rows * 4
 
+    // Videos are prepared at a rate the refresh is a multiple of (50 on 100 Hz, 60 on 120 Hz), so each
+    // frame stays on screen equally long; 30 fps on 100 Hz alternates 3 and 4 refreshes and judders.
+    readonly property real refresh: Hyprland.monitorFor(screen)?.lastIpcObject?.refreshRate ?? 0
+    readonly property int videoFps: Math.round(refresh > 75 ? refresh / 2 : refresh)
+
     property real time: 0
     // frames left to seed Life at random: on start, and after a hide drops its texture
     property int seedFrames: 2
@@ -50,6 +58,7 @@ PanelWindow {
     readonly property bool videoShown: videoFile !== "" && prepared !== ""
     property string lastEffect: ""
     readonly property string shownEffect: effect || (videoShown ? "" : lastEffect)
+    readonly property string plainEffect: shownEffect === "life" ? "" : shownEffect // Life has its own loop
 
 
     screen: modelData
@@ -80,6 +89,8 @@ PanelWindow {
             win.time += interval / 1000;
             if (win.seedFrames > 0)
                 win.seedFrames--;
+            if (life.item)
+                life.item.texture.scheduleUpdate(); // one generation per tick
         }
     }
     onEffectChanged: {
@@ -123,16 +134,14 @@ PanelWindow {
     // ── source pass, 2x4 pixels per cell; drawn under the ascii pass ──
     ShaderEffect {
         id: effectItem
-        visible: win.shownEffect !== ""
+        visible: win.plainEffect !== ""
         width: win.detailW
         height: win.detailH
         property vector2d grid: Qt.vector2d(win.cols, win.rows)
         property real time: win.time
         property real aspect: win.cellH / win.cellW
-        property real seed: win.seedFrames > 0 ? 1 : 0 // life only
-        property variant prev: source // life only: its own last frame
         // always a real shader: Qt's default one wants a `source` this item doesn't have
-        fragmentShader: Qt.resolvedUrl(`shaders/${win.shownEffect || "rain"}.frag.qsb`)
+        fragmentShader: Qt.resolvedUrl(`shaders/${win.plainEffect || "rain"}.frag.qsb`)
     }
     VideoOutput {
         id: videoItem
@@ -154,13 +163,45 @@ PanelWindow {
         width: win.detailW
         height: win.detailH
         sourceItem: win.videoShown ? videoItem : effectItem
-        // Life reads this texture while drawing into it. Always on: switching it back off froze the
-        // texture, so every effect after Life kept showing Life's last frame.
-        recursive: true
         hideSource: true
         smooth: false
         textureSize: Qt.size(win.detailW, win.detailH)
     }
+
+    // ── Life: its own feedback loop, a ShaderEffect reading its last frame ──
+    // The texture is recursive but not live, rendered once per tick by the Timer: a live recursive
+    // source repaints every display frame, even with the desktop covered (6.5% CPU for nothing). It
+    // only exists while Life runs, because toggling `recursive` off again froze the texture.
+    Loader {
+        id: life
+        active: win.shownEffect === "life"
+        sourceComponent: Item {
+            property alias texture: feedback
+
+            ShaderEffect {
+                id: lifeItem
+                width: win.detailW
+                height: win.detailH
+                property vector2d grid: Qt.vector2d(win.cols, win.rows)
+                property real time: win.time
+                property real seed: win.seedFrames > 0 ? 1 : 0
+                property variant prev: feedback
+                fragmentShader: Qt.resolvedUrl("shaders/life.frag.qsb")
+            }
+            ShaderEffectSource {
+                id: feedback
+                width: win.detailW
+                height: win.detailH
+                sourceItem: lifeItem
+                recursive: true
+                live: false
+                hideSource: true
+                smooth: false
+                textureSize: Qt.size(win.detailW, win.detailH)
+            }
+        }
+    }
+    readonly property Item detailTexture: life.item ? life.item.texture : source
 
     // ── cells pass: one pixel per cell, for the ramp and edge styles ──
     ShaderEffect {
@@ -168,7 +209,7 @@ PanelWindow {
         width: win.cols
         height: win.rows
         property vector2d grid: Qt.vector2d(win.cols, win.rows)
-        property variant detail: source
+        property variant detail: win.detailTexture
         fragmentShader: Qt.resolvedUrl("shaders/cells.frag.qsb")
     }
     ShaderEffectSource {
@@ -198,7 +239,7 @@ PanelWindow {
         property color mid: Colors.mid
         property color bright: Colors.bright
         property variant cells: cells
-        property variant detail: source
+        property variant detail: win.detailTexture
         property variant atlas: atlas
         fragmentShader: Qt.resolvedUrl("shaders/ascii.frag.qsb")
     }
@@ -225,7 +266,9 @@ PanelWindow {
         mpvLink.active = false;
         if (!rawVideo)
             return;
-        mpv.command = ["mpvpaper", "-o", `hwdec=nvdec loop-file=inf no-audio panscan=1.0 pause=${running ? "no" : "yes"} input-ipc-server=${mpvSocket}`, screen.name, videoFile];
+        // display-resample retimes the video to the refresh rate and blends frames (interpolation), as
+        // the prepared copies do for the text styles
+        mpv.command = ["mpvpaper", "-o", `hwdec=nvdec loop-file=inf no-audio panscan=1.0 video-sync=display-resample interpolation tscale=oversample pause=${running ? "no" : "yes"} input-ipc-server=${mpvSocket}`, screen.name, videoFile];
         mpv.running = true;
     }
     onRawVideoChanged: {
@@ -281,7 +324,9 @@ PanelWindow {
             preparedFor = "";
             return;
         }
-        prep.command = ["bash", Quickshell.shellDir + "/scripts/prepare-video.sh", videoFile, String(detailW), String(detailH), String(screen.width), String(screen.height)];
+        if (videoFps <= 0)
+            return; // runs again once Hyprland has told us the refresh rate
+        prep.command = ["bash", Quickshell.shellDir + "/scripts/prepare-video.sh", videoFile, String(detailW), String(detailH), String(screen.width), String(screen.height), String(videoFps)];
         prep.running = true;
     }
     onVideoFileChanged: {
@@ -289,6 +334,7 @@ PanelWindow {
         syncMpv();
     }
     onDetailWChanged: prepare()
+    onVideoFpsChanged: prepare()
     onDetailHChanged: prepare()
     Component.onCompleted: {
         prepare();
@@ -297,9 +343,9 @@ PanelWindow {
 
     // ── every video in the folder, prepared ahead of time so a pick starts at once ──
     function prepareAll() {
-        if (prepAll.running || !videoDir)
+        if (prepAll.running || !videoDir || videoFps <= 0)
             return;
-        prepAll.command = ["bash", Quickshell.shellDir + "/scripts/prepare-all.sh", videoDir, String(detailW), String(detailH), String(screen.width), String(screen.height)];
+        prepAll.command = ["bash", Quickshell.shellDir + "/scripts/prepare-all.sh", videoDir, String(detailW), String(detailH), String(screen.width), String(screen.height), String(videoFps)];
         prepAll.running = true;
     }
     onPrepareRequestChanged: prepareAll()

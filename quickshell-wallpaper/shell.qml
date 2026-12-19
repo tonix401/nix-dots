@@ -6,7 +6,8 @@ import qs
 // Animated ASCII wallpaper, a Quickshell instance of its own (`qs -p ~/.config/quickshell-wallpaper`)
 // so a stalled video or shader can't freeze the bar. Off by default: awww's image shows until
 //   qs -p ~/.config/quickshell-wallpaper ipc call wallpaper set <effect>|/path/to/video.mp4
-// then `style ramp|edges|braille|blocks|raw`, `colors palette|source`, `setFps <n>`, `brightness <x>`.
+// then `style ramp|edges|braille|blocks|raw`, `colors palette|source`, `setFps <n>`, `brightness <x>`,
+// `background on|off` (keep playing while covered).
 // `status` lists the effects and styles. Remembered across restarts.
 ShellRoot {
     id: root
@@ -20,6 +21,7 @@ ShellRoot {
     property int style: 0
     property real gain: 1.25
     property int prepareRequest: 0
+    property bool keepPlaying: false
     readonly property string videoDir: Quickshell.env("HOME") + "/Pictures/Wallpapers"
 
     Variants {
@@ -34,6 +36,7 @@ ShellRoot {
             gain: root.gain
             videoDir: root.videoDir
             prepareRequest: root.prepareRequest
+            keepPlaying: root.keepPlaying
         }
     }
 
@@ -44,7 +47,8 @@ ShellRoot {
             fps: fps,
             colorMode: colorMode,
             style: styles[style],
-            gain: gain
+            gain: gain,
+            keepPlaying: keepPlaying
         }) + "\n");
     }
 
@@ -95,6 +99,11 @@ ShellRoot {
         function prepareAll(): void {
             root.prepareRequest++;
         }
+        // "on": go on playing while windows cover the desktop; "off": pause then (the default)
+        function background(mode: string): void {
+            root.keepPlaying = mode === "on";
+            root.save();
+        }
         function status(): string {
             return JSON.stringify({
                 effect: root.effect,
@@ -103,6 +112,7 @@ ShellRoot {
                 colors: root.colorMode ? "source" : "palette",
                 style: root.styles[root.style],
                 brightness: root.gain,
+                background: root.keepPlaying ? "on" : "off",
                 effects: root.effects,
                 styles: root.styles,
                 covered: Covered.monitors
@@ -124,6 +134,7 @@ ShellRoot {
                 root.colorMode = s.colorMode ?? 0;
                 root.style = Math.max(0, root.styles.indexOf(s.style ?? "ramp"));
                 root.gain = s.gain ?? 1.25;
+                root.keepPlaying = s.keepPlaying ?? false;
             } catch (e) {}
         }
     }
