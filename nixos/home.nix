@@ -23,6 +23,20 @@ let
     YOMITAN_PIPER_MODEL = "${piperVoice}/zh_CN-huayan-medium.onnx";
     YOMITAN_FFMPEG = lib.getExe' pkgs.ffmpeg-headless "ffmpeg";
   };
+  # Quickshell with QtMultimedia (MediaPlayer/VideoOutput), for the ASCII video wallpaper
+  # (quickshell-wallpaper/). Same nixpkgs, so the Qt versions match.
+  quickshell = pkgs.symlinkJoin {
+    name = "quickshell-with-multimedia";
+    paths = [ pkgs.quickshell ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    postBuild = ''
+      for b in $out/bin/*; do
+        wrapProgram "$b" \
+          --prefix QML_IMPORT_PATH : ${pkgs.qt6.qtmultimedia}/lib/qt-6/qml \
+          --prefix QT_PLUGIN_PATH : ${pkgs.qt6.qtmultimedia}/lib/qt-6/plugins
+      done
+    '';
+  };
   ankiGui = pkgs.writeShellScript "anki-gui" ''
     ${lib.concatStringsSep "\n" (lib.mapAttrsToList (k: v: "export ${k}=${lib.escapeShellArg v}") yomitanEnv)}
     ctl=${pkgs.systemd}/bin/systemctl
@@ -51,6 +65,7 @@ in
     "nano/qml.nanorc"
     "nano/tsx.nanorc"
     "quickshell"
+    "quickshell-wallpaper" # the ASCII wallpaper engine, its own qs instance
     "starship.toml"
     "xdg-terminals.list" # kitty for Terminal=true apps, which uwsm opens through xdg-terminal-exec
     "zsh"
@@ -336,7 +351,8 @@ in
     hyprlock
     hyprshutdown
     awww
-    quickshell
+    quickshell # wrapped with QtMultimedia, see the let block
+    ffmpeg-headless # quickshell-wallpaper/scripts/prepare-video.sh
     hyprpicker
     xsettingsd
     xdg-terminal-exec
