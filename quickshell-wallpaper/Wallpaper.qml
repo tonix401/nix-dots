@@ -59,7 +59,10 @@ PanelWindow {
         onTriggered: win.time += interval / 1000
     }
 
-    // ── glyph atlas: the ramp in one row, captured once ──
+    // ── glyph atlas: the ramp in one row ──
+    // live, though it never changes: a live source re-renders only when its items do, so it costs
+    // nothing per frame, and it comes back after hiding the window drops its texture (live: false
+    // rendered once and left every glyph blank after the first hide).
     Row {
         id: glyphs
         Repeater {
@@ -82,10 +85,8 @@ PanelWindow {
         height: win.cellH
         sourceItem: glyphs
         hideSource: true
-        live: false
         smooth: false
         textureSize: Qt.size(glyphs.width, win.cellH)
-        onTextureSizeChanged: scheduleUpdate()
     }
 
     // ── source pass, one pixel per cell; drawn under the ascii pass ──

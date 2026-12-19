@@ -41,8 +41,14 @@ ShellRoot {
 
         // An effect name, or the path of a video.
         function set(name: string): string {
-            root.effect = root.effects.includes(name) ? name : "";
-            root.video = root.effect ? "" : name;
+            // the new source first, so nothing is briefly active-less (that hides and reshows the window)
+            if (root.effects.includes(name)) {
+                root.effect = name;
+                root.video = "";
+            } else {
+                root.video = name;
+                root.effect = "";
+            }
             root.save();
             return status();
         }
