@@ -353,6 +353,7 @@ in
     awww
     quickshell # wrapped with QtMultimedia, see the let block
     ffmpeg-headless # quickshell-wallpaper/scripts/prepare-video.sh
+    mpvpaper # quickshell-wallpaper's raw video mode: NVDEC straight to the GPU (~4% CPU at 4K vs ~13-23% through Qt)
     hyprpicker
     xsettingsd
     xdg-terminal-exec
