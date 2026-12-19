@@ -81,6 +81,64 @@ PanelWindow {
         return root.palettes[stem] ?? null;
     }
 
+    // ── manual theme: every distinct wallpaper palette, very similar ones merged ──
+    // Two palettes merge when all three colours are within 8 CIELAB units (59 wallpapers -> 15 themes);
+    // each theme keeps the first wallpaper it came from, and applying it runs matugen on that one.
+    function lab(c) {
+        const lin = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        const r = lin(c.r), g = lin(c.g), b = lin(c.b);
+        const f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+        const x = f((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047), y = f(r * 0.2126 + g * 0.7152 + b * 0.0722), z = f((r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883);
+        return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+    }
+    // the largest CIELAB distance between matching colours of two palettes
+    function paletteDistance(a, b) {
+        return Math.max(...a.map((l, i) => Math.hypot(l[0] - b[i][0], l[1] - b[i][1], l[2] - b[i][2])));
+    }
+    function closeColors(a, b) {
+        return paletteDistance(a, b) < 8;
+    }
+    readonly property var themes: {
+        const out = [];
+        for (const stem of Object.keys(palettes).sort()) {
+            const colors = palettes[stem]?.colors ?? [];
+            if (colors.length < 3)
+                continue;
+            const labs = colors.map(c => lab(Qt.color(c)));
+            if (!out.some(t => closeColors(t.labs, labs)))
+                out.push({
+                    stem: stem,
+                    colors: colors,
+                    labs: labs
+                });
+        }
+        // by hue, greys last
+        const key = t => {
+            const c = Qt.color(t.colors[0]);
+            return c.hslSaturation < 0.15 ? 2 + c.hslLightness : c.hslHue;
+        };
+        return out.sort((a, b) => key(a) - key(b));
+    }
+    readonly property var themeNow: [Theme.primary, Theme.secondary, Theme.tertiary].map(c => lab(c))
+    // the theme in use: the closest one, if it is close at all (a video's theme may match none)
+    readonly property string currentTheme: {
+        let best = "", bestDistance = 8;
+        for (const t of themes) {
+            const d = paletteDistance(t.labs, themeNow);
+            if (d < bestDistance) {
+                best = t.stem;
+                bestDistance = d;
+            }
+        }
+        return best;
+    }
+
+    function applyTheme(t) {
+        // the same matugen run as applying the wallpaper itself: its small preview, else its full copy
+        Quickshell.execDetached(["sh", "-c", `img="$1"; [ -e "$img" ] || img="$2"; matugen image "$img" --prefer saturation`, "sh", `${previewDir}/${t.stem}.png`, `${outDir}/${t.stem}.png`]);
+        openDropdown = "";
+    }
+
     readonly property var directions: ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "neutral"]
     readonly property var directionSwatch: ({
             red: "#e0574c",
@@ -231,6 +289,7 @@ PanelWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 48
+                z: root.openDropdown === "theme" ? 20 : 0 // the theme popover lies over the rows below
                 radius: 12
                 color: Theme.surface_container_high
 
@@ -298,6 +357,106 @@ PanelWindow {
                                 return;
                             }
                             event.accepted = true;
+                        }
+                    }
+
+                    // manual theme: a popover of every distinct palette
+                    Rectangle {
+                        id: themeButton
+
+                        readonly property bool open: root.openDropdown === "theme"
+
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 32
+                        radius: 16
+                        color: open ? Theme.primary : themeMouse.containsMouse ? Theme.surface_container_highest : "transparent"
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: Theme.g(0xf03d8) // palette
+                            color: themeButton.open ? Theme.on_primary : Theme.on_surface_variant
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 17
+                        }
+
+                        MouseArea {
+                            id: themeMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.toggleDropdown("theme")
+                        }
+
+                        Rectangle {
+                            visible: themeButton.open
+                            anchors.right: parent.right
+                            anchors.rightMargin: -100 // to the search bar's right edge: spacing + toggle + margin
+                            y: parent.height + 14
+                            width: themeGrid.width + 20
+                            height: themeGrid.height + 20
+                            radius: 12
+                            color: Theme.surface_container_high
+                            border.width: 1
+                            border.color: Theme.outline_variant
+
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true // keeps hover and clicks off the tiles below
+                            }
+
+                            Grid {
+                                id: themeGrid
+
+                                x: 10
+                                y: 10
+                                columns: 5
+                                spacing: 8
+
+                                Repeater {
+                                    model: root.themes
+
+                                    Rectangle {
+                                        id: swatch
+
+                                        required property var modelData
+                                        readonly property bool current: modelData.stem === root.currentTheme
+
+                                        width: 64
+                                        height: 30
+                                        radius: 15
+                                        color: swatchMouse.containsMouse ? Theme.surface_container_highest : Theme.surface_container
+                                        border.width: current ? 2 : 0
+                                        border.color: Theme.primary
+
+                                        Row {
+                                            anchors.centerIn: parent
+                                            spacing: -4 // the dots overlap a little
+
+                                            Repeater {
+                                                model: swatch.modelData.colors
+
+                                                Rectangle {
+                                                    required property string modelData
+                                                    width: 18
+                                                    height: 18
+                                                    radius: 9
+                                                    color: modelData
+                                                    border.width: 1
+                                                    border.color: Qt.alpha("#000000", 0.35)
+                                                }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: swatchMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: root.applyTheme(swatch.modelData)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -437,6 +596,26 @@ PanelWindow {
                     onToggle: root.toggleDropdown("brightness")
                     onPicked: v => root.animSet(["brightness", String(v)], {
                             brightness: v
+                        })
+                }
+
+                Dropdown {
+                    icon: root.anim.background === "on" ? 0xf040a : 0xf03e4 // play, pause
+                    value: root.anim.background ?? "off"
+                    options: [
+                        {
+                            label: "Pause hidden",
+                            value: "off"
+                        },
+                        {
+                            label: "Keep playing",
+                            value: "on"
+                        }
+                    ]
+                    open: root.openDropdown === "background"
+                    onToggle: root.toggleDropdown("background")
+                    onPicked: v => root.animSet(["background", v], {
+                            background: v
                         })
                 }
             }
