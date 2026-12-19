@@ -20,6 +20,7 @@ local function app(cmd, opts) hl.exec_cmd("uwsm app -- " .. cmd, opts) end
 hl.on("hyprland.start", function()
   app("awww-daemon")
   app("qs") -- bar + menus, ~/.config/quickshell
+  app("qs -p $HOME/.config/quickshell-wallpaper") -- animated ASCII wallpaper over awww, off until set
   app("xsettingsd")
   -- obsidian & anki no longer autostart as GUI windows: obsidian-cli was redundant with
   -- git-syncing ~/knowledge directly (vault-sync.timer), and Anki is replaced by the
