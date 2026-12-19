@@ -289,7 +289,6 @@ PanelWindow {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 48
-                z: root.openDropdown === "theme" ? 20 : 0 // the theme popover lies over the rows below
                 radius: 12
                 color: Theme.surface_container_high
 
@@ -387,77 +386,6 @@ PanelWindow {
                             onClicked: root.toggleDropdown("theme")
                         }
 
-                        Rectangle {
-                            visible: themeButton.open
-                            anchors.right: parent.right
-                            anchors.rightMargin: -100 // to the search bar's right edge: spacing + toggle + margin
-                            y: parent.height + 14
-                            width: themeGrid.width + 20
-                            height: themeGrid.height + 20
-                            radius: 12
-                            color: Theme.surface_container_high
-                            border.width: 1
-                            border.color: Theme.outline_variant
-
-                            MouseArea {
-                                anchors.fill: parent
-                                hoverEnabled: true // keeps hover and clicks off the tiles below
-                            }
-
-                            Grid {
-                                id: themeGrid
-
-                                x: 10
-                                y: 10
-                                columns: 5
-                                spacing: 8
-
-                                Repeater {
-                                    model: root.themes
-
-                                    Rectangle {
-                                        id: swatch
-
-                                        required property var modelData
-                                        readonly property bool current: modelData.stem === root.currentTheme
-
-                                        width: 64
-                                        height: 30
-                                        radius: 15
-                                        color: swatchMouse.containsMouse ? Theme.surface_container_highest : Theme.surface_container
-                                        border.width: current ? 2 : 0
-                                        border.color: Theme.primary
-
-                                        Row {
-                                            anchors.centerIn: parent
-                                            spacing: -4 // the dots overlap a little
-
-                                            Repeater {
-                                                model: swatch.modelData.colors
-
-                                                Rectangle {
-                                                    required property string modelData
-                                                    width: 18
-                                                    height: 18
-                                                    radius: 9
-                                                    color: modelData
-                                                    border.width: 1
-                                                    border.color: Qt.alpha("#000000", 0.35)
-                                                }
-                                            }
-                                        }
-
-                                        MouseArea {
-                                            id: swatchMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: root.applyTheme(swatch.modelData)
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
 
                     // static | animated (Ctrl+Tab)
@@ -957,6 +885,81 @@ PanelWindow {
                     color: Theme.on_surface_variant
                     font.family: Theme.uiFont
                     font.pixelSize: 15
+                }
+            }
+        }
+        // ── theme popover, under the palette button ──
+        // A child of the panel, not of the button: Qt didn't deliver clicks to it while it hung below the
+        // search bar's bounds, so they fell through to the tiles.
+        Rectangle {
+            visible: root.openDropdown === "theme"
+            z: 30
+            anchors.right: parent.right
+            anchors.rightMargin: 18
+            y: 18 + 48 + 8 // below the search bar
+            width: themeGrid.width + 20
+            height: themeGrid.height + 20
+            radius: 12
+            color: Theme.surface_container_high
+            border.width: 1
+            border.color: Theme.outline_variant
+
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true // keeps hover and clicks off the tiles below
+            }
+
+            Grid {
+                id: themeGrid
+
+                x: 10
+                y: 10
+                columns: 5
+                spacing: 8
+
+                Repeater {
+                    model: root.themes
+
+                    Rectangle {
+                        id: swatch
+
+                        required property var modelData
+                        readonly property bool current: modelData.stem === root.currentTheme
+
+                        width: 64
+                        height: 30
+                        radius: 15
+                        color: swatchMouse.containsMouse ? Theme.surface_container_highest : Theme.surface_container
+                        border.width: current ? 2 : 0
+                        border.color: Theme.primary
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: -4 // the dots overlap a little
+
+                            Repeater {
+                                model: swatch.modelData.colors
+
+                                Rectangle {
+                                    required property string modelData
+                                    width: 18
+                                    height: 18
+                                    radius: 9
+                                    color: modelData
+                                    border.width: 1
+                                    border.color: Qt.alpha("#000000", 0.35)
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            id: swatchMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.applyTheme(swatch.modelData)
+                        }
+                    }
                 }
             }
         }
