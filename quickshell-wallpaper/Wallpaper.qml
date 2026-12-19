@@ -47,18 +47,21 @@ PanelWindow {
     readonly property real refresh: Hyprland.monitorFor(screen)?.lastIpcObject?.refreshRate ?? 0
     readonly property int frameDivisor: refresh > 0 ? Math.max(1, Math.round(refresh / Math.max(1, fps))) : 1
     readonly property real appliedFps: refresh > 0 ? refresh / frameDivisor : fps
-    property real videoFps: 0 // the playing video's own rate, from mpv
 
     property real time: 0
     // frames left to seed Life at random: on start, and after a hide drops its texture
     property int seedFrames: 2
     // Until a picked video shows, the last effect keeps animating.
     property string lastEffect: ""
-    readonly property string shownEffect: effect || (videoFile !== "" && !mpvShown ? lastEffect : "")
+    readonly property string shownEffect: effect ? displayEffect : (videoFile !== "" && !mpvShown ? lastEffect : "")
+    // Mapped while an effect shows, and kept mapped under a video that replaced one, so nothing
+    // uncovers awww's image. A video picked while off plays without it (mpv alone over awww).
+    property bool windowWanted: false
+    property bool freshlyMapped: false // the last switch mapped this window (it fades in first)
     readonly property string plainEffect: shownEffect === "life" ? "" : shownEffect // Life has its own loop
 
     screen: modelData
-    visible: active && !(videoFile !== "" && mpvShown)
+    visible: active && windowWanted
     color: Colors.background
     WlrLayershell.layer: WlrLayer.Background
     WlrLayershell.namespace: "quickshell-wallpaper"
@@ -92,9 +95,56 @@ PanelWindow {
         }
     }
     onEffectChanged: {
+        if (!effect)
+            return;
+        freshlyMapped = !visible;
+        windowWanted = true;
+        const next = effect;
+        crossfade(() => displayEffect = next);
+    }
+    onDisplayEffectChanged: {
         seedFrames = 2;
-        if (effect)
-            lastEffect = effect;
+        if (displayEffect)
+            lastEffect = displayEffect;
+    }
+    onStyleChanged: {
+        const next = style;
+        crossfade(() => displayStyle = next);
+    }
+    onColorModeChanged: {
+        const next = colorMode;
+        crossfade(() => displayColorMode = next);
+    }
+
+    // ── crossfade for changes inside this window (effect, style, colours) ──
+    // Hyprland fades layers, not what one window draws, so: a snapshot of the current frame goes on
+    // top, the change happens underneath, and the snapshot fades out.
+    // bound until the first crossfade sets them, so a restart starts with the saved settings
+    property string displayEffect: effect
+    property int displayStyle: style
+    property int displayColorMode: colorMode
+    property bool snapshotPending: false
+    property var pendingChange: null
+    function crossfade(change) {
+        if (!visible || mpvShown || !displayEffect) { // nothing of this window on screen to fade from
+            change();
+            return;
+        }
+        if (pendingChange) // a change still waiting for its snapshot goes in first
+            pendingChange();
+        pendingChange = change;
+        fade.stop();
+        snapshot.opacity = 0.001; // barely visible, so it renders (and captures) in the next frame
+        snapshot.scheduleUpdate();
+        snapshotPending = true;
+    }
+    function finishCrossfade() {
+        const change = pendingChange;
+        pendingChange = null;
+        snapshot.opacity = 1;
+        if (change)
+            change();
+        fade.restart();
     }
     onVisibleChanged: if (visible)
         seedFrames = 2
@@ -207,6 +257,7 @@ PanelWindow {
 
     // ── ascii pass ──
     ShaderEffect {
+        id: asciiPass
         anchors.fill: parent
         property vector2d size: Qt.vector2d(width, height)
         property vector2d cell: Qt.vector2d(win.cellW, win.cellH)
@@ -214,9 +265,9 @@ PanelWindow {
         property real rampCount: win.ramp.length
         property real time: win.time
         property real scramble: win.shownEffect === "rain" ? 1 : 0
-        property real colorMode: win.colorMode
+        property real colorMode: win.displayColorMode
         property real gain: win.gain
-        property real style: win.style
+        property real style: win.displayStyle
         property color background: Colors.background
         property color dim: Colors.dim
         property color mid: Colors.mid
@@ -227,42 +278,185 @@ PanelWindow {
         fragmentShader: Qt.resolvedUrl("shaders/ascii.frag.qsb")
     }
 
-    // ── videos: mpvpaper on this screen, driven over its IPC socket ──
+    ShaderEffectSource {
+        id: snapshot
+        anchors.fill: parent
+        z: 10
+        sourceItem: asciiPass
+        live: false
+        hideSource: false
+        opacity: 0
+        visible: opacity > 0
+    }
+    NumberAnimation {
+        id: fade
+        target: snapshot
+        property: "opacity"
+        from: 1
+        to: 0
+        duration: 450
+        easing.type: Easing.InOutQuad
+    }
+
+    // ── awww: the theme's background colour while an animated wallpaper covers it ──
+    // Then any gap during a switch shows that colour rather than the image. Switched off, awww gets
+    // its image back (the menu also sets one when picking a static wallpaper).
+    readonly property bool covering: active && (visible || mpvShown)
+    onCoveringChanged: if (covering)
+        awwwClear.restart()
+    Connections {
+        target: Colors
+        function onBackgroundChanged() {
+            if (win.covering)
+                awwwClear.restart();
+        }
+    }
+    Timer {
+        id: awwwClear
+        interval: 800 // once the wallpaper has faded in over awww
+        onTriggered: if (win.covering)
+            Quickshell.execDetached(["awww", "clear", "-o", win.screen.name, String(Colors.background).slice(1, 7)])
+    }
+
+    // ── videos: mpvpaper on this screen, two players so switching never uncovers awww ──
+    // A new video starts in the free player, on top of whatever shows; the old player stops once the
+    // new one's first frame is up. This window stays mapped underneath a video (paused, so it costs
+    // nothing) and draws an effect before mpv stops when switching back.
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR")
-    readonly property string mpvSocket: `${runtimeDir}/qs-wallpaper-mpv-${screen.name}.sock`
-    readonly property bool mpvConnected: mpvLink.item?.connected ?? false
-    property bool mpvShown: false // mpv has had time to put up its first frame
     property string shaderFile: "" // the text shader mpv should run; "" for raw
-    property string startedShader: "" // the one mpv was started with
     property int shaderSeq: 0 // a new file name per settings change, so mpv reads it again
-    // mpv can't measure the refresh through mpvpaper's libmpv rendering, and without it display-resample
-    // stays off and frames follow the system clock (the drift Qt's player had); so it gets told
-    onRefreshChanged: if (refresh > 0)
-        mpvSend(["set_property", "display-fps-override", refresh])
+    property var onScreen: null // the player showing the video
+    property var incoming: null // the player starting the next one
+    property bool startPending: false // `incoming` starts once its shader is written
+    readonly property bool mpvShown: onScreen !== null && onScreen.shown
+    readonly property real videoFps: (onScreen ?? incoming)?.videoFps ?? 0
+
+    Mpv {
+        id: mpvA
+        output: win.screen.name
+        slot: "a"
+        shader: win.shaderFile
+        paused: !win.running
+        refresh: win.refresh
+        onShownChanged: if (shown)
+            win.promote(mpvA)
+    }
+    Mpv {
+        id: mpvB
+        output: win.screen.name
+        slot: "b"
+        shader: win.shaderFile
+        paused: !win.running
+        refresh: win.refresh
+        onShownChanged: if (shown)
+            win.promote(mpvB)
+    }
+
+    // The incoming player's first frame is up: it takes over. Hyprland fades the new layer in
+    // (layersIn, ~400 ms), so the old one stops only once that's done, unseen underneath: a crossfade.
+    property var retiring: null
+    function promote(player) {
+        if (player !== incoming)
+            return;
+        const old = onScreen;
+        onScreen = player;
+        incoming = null;
+        if (old && old !== player) {
+            retiring = old;
+            retire.restart();
+        }
+    }
+    Timer {
+        id: retire
+        interval: 500
+        onTriggered: {
+            // unless a newer switch took that player in the meantime
+            if (win.retiring && win.retiring !== win.onScreen && win.retiring !== win.incoming)
+                win.retiring.stop();
+            win.retiring = null;
+        }
+    }
+
+    function stopVideos() {
+        effectFramePending = false;
+        mpvA.stop();
+        mpvB.stop();
+        onScreen = null;
+        incoming = null;
+        startPending = false;
+    }
 
     // everything the generated shader depends on
     readonly property string shaderSettings: JSON.stringify([style, colorMode, gain, String(Colors.background), String(Colors.dim), String(Colors.mid), String(Colors.bright), cellW, cellH, cols, rows])
     onShaderSettingsChanged: if (videoFile)
         writeShader()
 
-    // A new video goes into the running mpv (its last frame stays up until the new one shows), or
-    // starts mpv once the shader for it is written.
     function syncVideo() {
         if (!videoFile) {
-            mpv.running = false;
-            videoFps = 0;
+            // back to an effect: mpv stops once this window has a frame of it up; off: awww shows
+            if (active) {
+                effectFramePending = true;
+                stopAnyway.restart();
+            } else {
+                stopVideos();
+            }
             return;
         }
-        if (mpvConnected)
-            mpvSend(["loadfile", videoFile]);
-        else if (!mpv.running)
-            writeShader();
+        effectFramePending = false;
+        stopAnyway.stop();
+        incoming = onScreen === mpvA ? mpvB : mpvA;
+        incoming.stop();
+        startPending = true;
+        writeShader();
     }
     onVideoFileChanged: syncVideo()
-    Component.onCompleted: syncVideo()
+    onActiveChanged: if (!active) {
+        stopVideos();
+        windowWanted = false;
+        awwwClear.stop();
+        Quickshell.execDetached(["awww", "restore", "-o", screen.name]);
+    }
+    Component.onCompleted: {
+        windowWanted = effect !== "";
+        syncVideo();
+    }
 
-    // Writes the text shader for the current settings (none for raw), then hands it over: to mpv
-    // if it is running, else by starting it.
+    // A fixed wait wasn't enough: a window mapping afresh took over a second for its first frame
+    // (pipeline, shaders, glyph atlas), and awww showed in between. So wait for a swapped frame.
+    property bool effectFramePending: false
+    Connections {
+        target: win.contentItem?.Window?.window ?? null
+        function onFrameSwapped() {
+            if (win.effectFramePending) {
+                win.effectFramePending = false;
+                stopAfterSwap.start();
+            }
+            if (win.snapshotPending) {
+                win.snapshotPending = false;
+                win.finishCrossfade();
+            }
+        }
+    }
+    Timer {
+        id: stopAfterSwap
+        // the compositor shows the frame on its next refresh; a window mapped afresh fades in first
+        interval: win.freshlyMapped ? 500 : 50
+        onTriggered: {
+            win.stopVideos();
+            stopAnyway.stop();
+        }
+    }
+    Timer {
+        id: stopAnyway
+        interval: 2000 // if no frame comes
+        onTriggered: {
+            win.effectFramePending = false;
+            win.stopVideos();
+        }
+    }
+
+    // Writes the text shader for the current settings (none for raw), then hands it over: the players
+    // take `shaderFile` (a running mpv swaps it over IPC), and a pending start goes ahead with it.
     function writeShader() {
         if (style === 4) {
             useShader("");
@@ -276,30 +470,11 @@ PanelWindow {
 
     function useShader(path) {
         shaderFile = path;
-        if (mpvConnected)
-            mpvSend(path ? ["change-list", "glsl-shaders", "set", path] : ["change-list", "glsl-shaders", "clr", ""]);
-        else if (!mpv.running && videoFile)
-            startMpv();
+        if (startPending && incoming && videoFile) {
+            startPending = false;
+            incoming.start(videoFile);
+        }
     }
-
-    function startMpv() {
-        startedShader = shaderFile;
-        // display-resample retimes the video to the refresh rate; interpolation blends at the frame
-        // boundaries a 30 fps video can't hit evenly on 100 Hz
-        const opts = `hwdec=nvdec loop-file=inf no-audio panscan=1.0 video-sync=display-resample interpolation tscale=oversample pause=${running ? "no" : "yes"} input-ipc-server=${mpvSocket}` + (refresh > 0 ? ` display-fps-override=${refresh}` : "") + (shaderFile ? ` glsl-shaders=${shaderFile}` : "");
-        mpv.command = ["mpvpaper", "-o", opts, screen.name, videoFile];
-        mpv.running = true;
-    }
-
-    function mpvSend(command) {
-        if (!mpvConnected)
-            return;
-        mpvLink.item.write(JSON.stringify({
-            command: command
-        }) + "\n");
-        mpvLink.item.flush();
-    }
-    onRunningChanged: mpvSend(["set_property", "pause", !running])
 
     Process {
         id: gen
@@ -311,63 +486,5 @@ PanelWindow {
             onStreamFinished: if (text.trim())
                 console.warn("mpv-shader:", text.trim())
         }
-    }
-
-    Process {
-        id: mpv
-        onRunningChanged: if (!running) {
-            win.mpvShown = false;
-            mpvLink.active = false;
-        }
-        stderr: StdioCollector {
-            onStreamFinished: if (text.trim())
-                console.warn("mpvpaper:", text.trim().slice(-500))
-        }
-    }
-
-    // Quickshell's Socket can't redial after a failed attempt (as in the bar's Voice.qml), so each
-    // attempt gets a fresh one, until mpv has created its socket.
-    Loader {
-        id: mpvLink
-        active: false
-        onLoaded: item.connected = true
-        sourceComponent: Socket {
-            path: win.mpvSocket
-            parser: SplitParser {
-                onRead: line => win.mpvMessage(line)
-            }
-            onConnectionStateChanged: if (connected) {
-                win.mpvSend(["observe_property", 1, "container-fps"]); // the video's own rate, for the menu
-                win.mpvSend(["set_property", "pause", !win.running]);
-                if (win.refresh > 0) // in case Hyprland's answer came after mpv started
-                    win.mpvSend(["set_property", "display-fps-override", win.refresh]);
-                if (win.shaderFile !== win.startedShader) // settings changed while mpv was starting
-                    win.useShader(win.shaderFile);
-                shown.start();
-            }
-            onError: mpvLink.active = false
-        }
-    }
-    Timer {
-        interval: 300
-        repeat: true
-        running: mpv.running && !win.mpvConnected
-        onTriggered: {
-            mpvLink.active = false;
-            mpvLink.active = true;
-        }
-    }
-    function mpvMessage(line) {
-        try {
-            const m = JSON.parse(line);
-            if (m.event === "property-change" && m.name === "container-fps")
-                videoFps = m.data ?? 0;
-        } catch (e) {}
-    }
-
-    Timer {
-        id: shown
-        interval: 500 // mpv's socket is up a moment before its first frame
-        onTriggered: win.mpvShown = true
     }
 }
