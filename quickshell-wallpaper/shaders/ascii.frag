@@ -4,6 +4,7 @@
 //   1 edges:   ramp, but cells on a strong edge draw | / - \ along it (Sobel on the cells)
 //   2 braille: 2x4 dots per cell, one per detail texel, ordered-dithered
 //   3 blocks:  half blocks: the top and bottom half of each cell in their own colour
+//   4 raw:     no text, the source itself, smoothly scaled (raw videos play in mpvpaper instead)
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -78,7 +79,12 @@ void main() {
     vec2 local = fract(px / cell);
     vec3 col;
 
-    if (style > 2.5) {
+    if (style > 3.5) {
+        vec2 t = px / cell * vec2(2.0, 4.0) - 0.5; // in detail texels
+        vec2 i = floor(t), f = fract(t);
+        vec3 s = mix(mix(detailAt(i), detailAt(i + vec2(1.0, 0.0)), f.x), mix(detailAt(i + vec2(0.0, 1.0)), detailAt(i + vec2(1.0, 1.0)), f.x), f.y);
+        col = fill(s, luma(s));
+    } else if (style > 2.5) {
         float lower = step(0.5, local.y);
         vec2 t = c * vec2(2.0, 4.0) + vec2(0.0, lower * 2.0);
         vec3 s = (detailAt(t) + detailAt(t + vec2(1.0, 0.0)) + detailAt(t + vec2(0.0, 1.0)) + detailAt(t + vec2(1.0, 1.0))) * 0.25;

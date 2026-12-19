@@ -6,13 +6,13 @@ import qs
 // Animated ASCII wallpaper, a Quickshell instance of its own (`qs -p ~/.config/quickshell-wallpaper`)
 // so a stalled video or shader can't freeze the bar. Off by default: awww's image shows until
 //   qs -p ~/.config/quickshell-wallpaper ipc call wallpaper set <effect>|/path/to/video.mp4
-// then `style ramp|edges|braille|blocks`, `colors palette|source`, `setFps <n>`, `brightness <x>`.
+// then `style ramp|edges|braille|blocks|raw`, `colors palette|source`, `setFps <n>`, `brightness <x>`.
 // `status` lists the effects and styles. Remembered across restarts.
 ShellRoot {
     id: root
 
     readonly property var effects: ["rain", "plasma", "flow", "fire", "life", "stars", "tunnel", "metaballs", "donut"]
-    readonly property var styles: ["ramp", "edges", "braille", "blocks"]
+    readonly property var styles: ["ramp", "edges", "braille", "blocks", "raw"]
     property string effect: ""
     property string video: ""
     property int fps: 30
@@ -74,7 +74,7 @@ ShellRoot {
             root.colorMode = mode === "source" ? 1 : 0;
             root.save();
         }
-        // how the cells are drawn: ramp, edges, braille or blocks
+        // how the cells are drawn: ramp, edges, braille or blocks; raw shows the source as it is
         function style(name: string): void {
             root.style = Math.max(0, root.styles.indexOf(name));
             root.save();

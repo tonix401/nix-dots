@@ -9,7 +9,8 @@ import qs
 // a video) renders at 2x4 pixels per glyph cell; the cells pass averages that to one pixel per cell;
 // the ascii shader fills the screen in the chosen style (ramp, edges, braille, blocks). Nothing is
 // drawn while the desktop is covered, and effects tick at `fps` instead of the monitor's refresh rate.
-// Hidden while off, so awww's image shows.
+// Hidden while off, so awww's image shows. Raw videos (style 4) play in mpvpaper instead: it hands
+// NVDEC frames straight to the GPU (~4% CPU at 4K, against 13-23% through Qt), and this window hides.
 PanelWindow {
     id: win
 
@@ -18,11 +19,12 @@ PanelWindow {
     property string videoFile: "" // any video ffmpeg reads; shrunk by prepare-video.sh
     property int fps: 30
     property int colorMode: 0 // 0: palette, 1: the source's colours
-    property int style: 0 // 0 ramp, 1 edges, 2 braille, 3 blocks (see shaders/ascii.frag)
+    property int style: 0 // 0 ramp, 1 edges, 2 braille, 3 blocks, 4 raw (see shaders/ascii.frag)
     property real gain: 1.25 // brightness
 
     readonly property bool active: effect !== "" || videoFile !== ""
     readonly property bool running: active && !Covered.covered(screen)
+    readonly property bool rawVideo: style === 4 && videoFile !== "" // played by mpvpaper
     readonly property string ramp: " .:-=+*#%@"
     readonly property string atlasGlyphs: ramp + "|/-\\" // the edge glyphs follow the ramp
 
@@ -42,7 +44,7 @@ PanelWindow {
     property string prepared: "" // the shrunk video
 
     screen: modelData
-    visible: active
+    visible: active && !rawVideo
     color: Colors.background
     WlrLayershell.layer: WlrLayer.Background
     WlrLayershell.namespace: "quickshell-wallpaper"
@@ -191,12 +193,72 @@ PanelWindow {
     function syncPlayer() {
         if (!player.source.toString())
             player.stop();
-        else if (running)
+        else if (running && !rawVideo) // a raw video plays in mpvpaper
             player.play();
         else
             player.pause();
     }
-    onRunningChanged: syncPlayer()
+    onRunningChanged: {
+        syncPlayer();
+        mpvPause();
+    }
+
+    // ── raw video: mpvpaper on this screen, paused over its IPC socket while the desktop is covered ──
+    readonly property string mpvSocket: `${Quickshell.env("XDG_RUNTIME_DIR")}/qs-wallpaper-mpv-${screen.name}.sock`
+
+    // (Re)starts mpvpaper for the current video, or stops it. Not a binding, for the reason prepare() gives.
+    function syncMpv() {
+        mpv.running = false;
+        mpvLink.active = false;
+        if (!rawVideo)
+            return;
+        mpv.command = ["mpvpaper", "-o", `hwdec=nvdec loop-file=inf no-audio panscan=1.0 pause=${running ? "no" : "yes"} input-ipc-server=${mpvSocket}`, screen.name, videoFile];
+        mpv.running = true;
+    }
+    onRawVideoChanged: {
+        syncMpv();
+        syncPlayer();
+    }
+
+    function mpvPause() {
+        if (mpvLink.item?.connected) {
+            mpvLink.item.write(JSON.stringify({
+                command: ["set_property", "pause", !running]
+            }) + "\n");
+            mpvLink.item.flush();
+        }
+    }
+
+    Process {
+        id: mpv
+        stderr: StdioCollector {
+            onStreamFinished: if (text.trim())
+                console.warn("mpvpaper:", text.trim().slice(-500))
+        }
+    }
+
+    // Quickshell's Socket can't redial after a failed attempt (as in the bar's Voice.qml), so each
+    // attempt gets a fresh one, until mpv has created its socket.
+    Loader {
+        id: mpvLink
+        active: false
+        onLoaded: item.connected = true
+        sourceComponent: Socket {
+            path: win.mpvSocket
+            onConnectionStateChanged: if (connected)
+                win.mpvPause()
+            onError: mpvLink.active = false
+        }
+    }
+    Timer {
+        interval: 300
+        repeat: true
+        running: mpv.running && !mpvLink.item?.connected
+        onTriggered: {
+            mpvLink.active = false;
+            mpvLink.active = true;
+        }
+    }
 
     // The command is set here, not bound: a binding may still hold the old path when this runs.
     function prepare() {
@@ -207,10 +269,16 @@ PanelWindow {
         prep.command = ["bash", Quickshell.shellDir + "/scripts/prepare-video.sh", videoFile, String(detailW), String(detailH), String(screen.width), String(screen.height)];
         prep.running = true;
     }
-    onVideoFileChanged: prepare()
+    onVideoFileChanged: {
+        prepare();
+        syncMpv();
+    }
     onDetailWChanged: prepare()
     onDetailHChanged: prepare()
-    Component.onCompleted: prepare()
+    Component.onCompleted: {
+        prepare();
+        syncMpv();
+    }
 
     Process {
         id: prep
