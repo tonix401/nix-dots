@@ -379,6 +379,10 @@ PanelWindow {
                         {
                             label: "Blocks",
                             value: "blocks"
+                        },
+                        {
+                            label: "Raw",
+                            value: "raw"
                         }
                     ]
                     open: root.openDropdown === "style"
