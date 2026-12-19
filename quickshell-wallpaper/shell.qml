@@ -16,13 +16,14 @@ ShellRoot {
     readonly property var styles: ["ramp", "edges", "braille", "blocks", "raw"]
     property string effect: ""
     property string video: ""
-    property int fps: 30
+    property real fps: 30
     property int colorMode: 0
     property int style: 0
     property real gain: 1.25
     property bool keepPlaying: false
 
     Variants {
+        id: wallpapers
         model: Quickshell.screens
 
         Wallpaper {
@@ -69,9 +70,13 @@ ShellRoot {
             root.video = "";
             root.save();
         }
-        function setFps(n: int): void {
-            root.fps = Math.max(1, Math.min(120, n));
-            root.save();
+        // effects run at the nearest whole fraction of the refresh rate: status says which
+        function setFps(x: string): void {
+            const n = parseFloat(x);
+            if (n > 0) {
+                root.fps = Math.min(240, n);
+                root.save();
+            }
         }
         // "palette" (matugen colours by brightness) or "source" (the video's or effect's own colours)
         function colors(mode: string): void {
@@ -97,6 +102,7 @@ ShellRoot {
             root.save();
         }
         function status(): string {
+            const first = wallpapers.instances[0];
             return JSON.stringify({
                 effect: root.effect,
                 video: root.video,
@@ -105,6 +111,11 @@ ShellRoot {
                 style: root.styles[root.style],
                 brightness: root.gain,
                 background: root.keepPlaying ? "on" : "off",
+                // what the first screen actually runs: effects every fpsDivisor-th refresh, videos at their own rate
+                refresh: first?.refresh ?? 0,
+                fpsDivisor: first?.frameDivisor ?? 1,
+                appliedFps: first?.appliedFps ?? root.fps,
+                videoFps: first?.videoFps ?? 0,
                 effects: root.effects,
                 styles: root.styles,
                 covered: Covered.monitors

@@ -21,6 +21,7 @@ Item {
     Layout.preferredWidth: 1
     implicitHeight: 30
     z: open ? 10 : 0
+    opacity: enabled ? 1 : 0.55 // a value shown but not settable
 
     Rectangle {
         id: pill

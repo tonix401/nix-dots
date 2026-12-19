@@ -484,11 +484,11 @@ PanelWindow {
                     value: root.anim.colors ?? "palette"
                     options: [
                         {
-                            label: "Theme colours",
+                            label: "Theme",
                             value: "palette"
                         },
                         {
-                            label: "Own colours",
+                            label: "Own",
                             value: "source"
                         }
                     ]
@@ -499,17 +499,33 @@ PanelWindow {
                         })
                 }
 
+                // The rates effects can really run at: every nth refresh (100, 50, 33.3 ... on 100 Hz).
+                // A video plays at its own rate, shown here but not settable.
                 Dropdown {
+                    readonly property real refresh: root.anim.refresh || 60
+                    readonly property bool video: !!root.anim.video
+                    function rate(fps) {
+                        return `${Math.abs(fps - Math.round(fps)) < 0.05 ? Math.round(fps) : fps.toFixed(1)} fps`;
+                    }
+
                     icon: 0xf04c5 // speedometer
-                    value: root.anim.fps ?? 30
-                    options: [15, 30, 60].map(n => ({
-                                label: `${n} fps`,
+                    enabled: !video
+                    value: video ? "video" : (root.anim.fpsDivisor ?? 2)
+                    options: video ? [
+                        {
+                            label: root.anim.videoFps ? rate(root.anim.videoFps) : "Video",
+                            value: "video"
+                        }
+                    ] : [1, 2, 3, 4, 5, 6].map(n => ({
+                                label: rate(refresh / n),
                                 value: n
                             }))
                     open: root.openDropdown === "fps"
                     onToggle: root.toggleDropdown("fps")
-                    onPicked: v => root.animSet(["setFps", String(v)], {
-                            fps: v
+                    onPicked: n => root.animSet(["setFps", String(refresh / n)], {
+                            fps: refresh / n,
+                            fpsDivisor: n,
+                            appliedFps: refresh / n
                         })
                 }
 

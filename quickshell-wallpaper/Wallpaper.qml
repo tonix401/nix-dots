@@ -8,8 +8,9 @@ import qs
 // One screen's animated wallpaper. Effects are drawn here as text in three GPU passes: the effect
 // shader renders at 2x4 pixels per glyph cell, the cells pass averages that to one pixel per cell, and
 // the ascii shader fills the screen in the chosen style (ramp, edges, braille, blocks, raw). Nothing
-// is drawn while the desktop is covered (unless `keepPlaying`), and effects tick at `fps` instead of
-// the monitor's refresh rate. Hidden while off, so awww's image shows.
+// is drawn while the desktop is covered (unless `keepPlaying`), and effects step on every nth display
+// frame, so they run at a whole fraction of the refresh rate (`appliedFps`). Hidden while off, so
+// awww's image shows.
 //
 // Videos play in mpvpaper instead, in every style: NVDEC hands frames straight to the GPU, display-
 // resample locks them to the refresh, and the text styles run as an mpv user shader (generated from
@@ -21,7 +22,7 @@ PanelWindow {
     required property var modelData
     property string effect: "" // a shaders/<effect>.frag
     property string videoFile: "" // any video mpv plays
-    property int fps: 30
+    property real fps: 30 // wanted; effects run at the nearest whole fraction of the refresh
     property int colorMode: 0 // 0: palette, 1: the source's colours
     property int style: 0 // 0 ramp, 1 edges, 2 braille, 3 blocks, 4 raw (see shaders/ascii.frag)
     property real gain: 1.25 // brightness
@@ -40,6 +41,13 @@ PanelWindow {
     // the source's size: 2x4 pixels per cell, one per braille dot
     readonly property int detailW: cols * 2
     readonly property int detailH: rows * 4
+
+    // Effects step every `frameDivisor` display frames: a timer at 30 or 60 fps drifts against 100 Hz
+    // and holds some frames longer than others, the judder videos had.
+    readonly property real refresh: Hyprland.monitorFor(screen)?.lastIpcObject?.refreshRate ?? 0
+    readonly property int frameDivisor: refresh > 0 ? Math.max(1, Math.round(refresh / Math.max(1, fps))) : 1
+    readonly property real appliedFps: refresh > 0 ? refresh / frameDivisor : fps
+    property real videoFps: 0 // the playing video's own rate, from mpv
 
     property real time: 0
     // frames left to seed Life at random: on start, and after a hide drops its texture
@@ -69,16 +77,18 @@ PanelWindow {
         font.pixelSize: 15
     }
 
-    Timer {
-        interval: Math.round(1000 / Math.max(1, win.fps))
-        repeat: true
+    FrameAnimation {
+        property int frames: 0
+
         running: win.running && win.shownEffect !== ""
         onTriggered: {
-            win.time += interval / 1000;
+            if (++frames % win.frameDivisor !== 0)
+                return;
+            win.time += win.refresh > 0 ? win.frameDivisor / win.refresh : frameTime;
             if (win.seedFrames > 0)
                 win.seedFrames--;
             if (life.item)
-                life.item.texture.scheduleUpdate(); // one generation per tick
+                life.item.texture.scheduleUpdate(); // one generation per step
         }
     }
     onEffectChanged: {
@@ -142,7 +152,7 @@ PanelWindow {
     }
 
     // ── Life: its own feedback loop, a ShaderEffect reading its last frame ──
-    // The texture is recursive but not live, rendered once per tick by the Timer: a live recursive
+    // The texture is recursive but not live, rendered once per step (FrameAnimation): a live recursive
     // source repaints every display frame, even with the desktop covered (6.5% CPU for nothing). It
     // only exists while Life runs, because toggling `recursive` off again froze the texture.
     Loader {
@@ -227,7 +237,6 @@ PanelWindow {
     property int shaderSeq: 0 // a new file name per settings change, so mpv reads it again
     // mpv can't measure the refresh through mpvpaper's libmpv rendering, and without it display-resample
     // stays off and frames follow the system clock (the drift Qt's player had); so it gets told
-    readonly property real refresh: Hyprland.monitorFor(screen)?.lastIpcObject?.refreshRate ?? 0
     onRefreshChanged: if (refresh > 0)
         mpvSend(["set_property", "display-fps-override", refresh])
 
@@ -241,6 +250,7 @@ PanelWindow {
     function syncVideo() {
         if (!videoFile) {
             mpv.running = false;
+            videoFps = 0;
             return;
         }
         if (mpvConnected)
@@ -323,7 +333,11 @@ PanelWindow {
         onLoaded: item.connected = true
         sourceComponent: Socket {
             path: win.mpvSocket
+            parser: SplitParser {
+                onRead: line => win.mpvMessage(line)
+            }
             onConnectionStateChanged: if (connected) {
+                win.mpvSend(["observe_property", 1, "container-fps"]); // the video's own rate, for the menu
                 win.mpvSend(["set_property", "pause", !win.running]);
                 if (win.refresh > 0) // in case Hyprland's answer came after mpv started
                     win.mpvSend(["set_property", "display-fps-override", win.refresh]);
@@ -343,6 +357,14 @@ PanelWindow {
             mpvLink.active = true;
         }
     }
+    function mpvMessage(line) {
+        try {
+            const m = JSON.parse(line);
+            if (m.event === "property-change" && m.name === "container-fps")
+                videoFps = m.data ?? 0;
+        } catch (e) {}
+    }
+
     Timer {
         id: shown
         interval: 500 // mpv's socket is up a moment before its first frame
