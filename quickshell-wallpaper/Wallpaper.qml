@@ -21,6 +21,8 @@ PanelWindow {
     property int colorMode: 0 // 0: palette, 1: the source's colours
     property int style: 0 // 0 ramp, 1 edges, 2 braille, 3 blocks, 4 raw (see shaders/ascii.frag)
     property real gain: 1.25 // brightness
+    property string videoDir: "" // prepared in the background by prepare-all.sh
+    property int prepareRequest: 0 // bumped to prepare the folder's videos again
 
     readonly property bool active: effect !== "" || videoFile !== ""
     readonly property bool running: active && !Covered.covered(screen)
@@ -41,7 +43,14 @@ PanelWindow {
     property real time: 0
     // frames left to seed Life at random: on start, and after a hide drops its texture
     property int seedFrames: 2
-    property string prepared: "" // the shrunk video
+    property string prepared: "" // the shrunk video; kept while the next one is being prepared
+    property string preparedFor: "" // the videoFile `prepared` belongs to
+    // Until a picked video is ready, the previous picture stays: the old video keeps playing (its
+    // `prepared` isn't cleared) or the last effect keeps animating.
+    readonly property bool videoShown: videoFile !== "" && prepared !== ""
+    property string lastEffect: ""
+    readonly property string shownEffect: effect || (videoShown ? "" : lastEffect)
+
 
     screen: modelData
     visible: active && !rawVideo
@@ -66,14 +75,18 @@ PanelWindow {
     Timer {
         interval: Math.round(1000 / Math.max(1, win.fps))
         repeat: true
-        running: win.running && win.effect !== ""
+        running: win.running && win.shownEffect !== ""
         onTriggered: {
             win.time += interval / 1000;
             if (win.seedFrames > 0)
                 win.seedFrames--;
         }
     }
-    onEffectChanged: seedFrames = 2
+    onEffectChanged: {
+        seedFrames = 2;
+        if (effect)
+            lastEffect = effect;
+    }
     onVisibleChanged: if (visible)
         seedFrames = 2
 
@@ -110,7 +123,7 @@ PanelWindow {
     // ── source pass, 2x4 pixels per cell; drawn under the ascii pass ──
     ShaderEffect {
         id: effectItem
-        visible: win.effect !== ""
+        visible: win.shownEffect !== ""
         width: win.detailW
         height: win.detailH
         property vector2d grid: Qt.vector2d(win.cols, win.rows)
@@ -119,11 +132,11 @@ PanelWindow {
         property real seed: win.seedFrames > 0 ? 1 : 0 // life only
         property variant prev: source // life only: its own last frame
         // always a real shader: Qt's default one wants a `source` this item doesn't have
-        fragmentShader: Qt.resolvedUrl(`shaders/${win.effect || "rain"}.frag.qsb`)
+        fragmentShader: Qt.resolvedUrl(`shaders/${win.shownEffect || "rain"}.frag.qsb`)
     }
     VideoOutput {
         id: videoItem
-        visible: win.videoFile !== ""
+        visible: win.videoShown
         width: win.detailW
         height: win.detailH
         fillMode: VideoOutput.Stretch
@@ -132,7 +145,7 @@ PanelWindow {
         id: player
         videoOutput: videoItem
         loops: MediaPlayer.Infinite
-        source: win.videoFile && win.prepared ? "file://" + win.prepared : ""
+        source: win.videoShown ? "file://" + win.prepared : ""
         onSourceChanged: win.syncPlayer()
         onMediaStatusChanged: win.syncPlayer()
     }
@@ -140,7 +153,7 @@ PanelWindow {
         id: source
         width: win.detailW
         height: win.detailH
-        sourceItem: win.videoFile ? videoItem : effectItem
+        sourceItem: win.videoShown ? videoItem : effectItem
         // Life reads this texture while drawing into it. Always on: switching it back off froze the
         // texture, so every effect after Life kept showing Life's last frame.
         recursive: true
@@ -176,7 +189,7 @@ PanelWindow {
         property vector2d grid: Qt.vector2d(win.cols, win.rows)
         property real rampCount: win.ramp.length
         property real time: win.time
-        property real scramble: win.effect === "rain" ? 1 : 0
+        property real scramble: win.shownEffect === "rain" ? 1 : 0
         property real colorMode: win.colorMode
         property real gain: win.gain
         property real style: win.style
@@ -262,10 +275,12 @@ PanelWindow {
 
     // The command is set here, not bound: a binding may still hold the old path when this runs.
     function prepare() {
-        prepared = "";
         prep.running = false;
-        if (!videoFile)
+        if (!videoFile) {
+            prepared = "";
+            preparedFor = "";
             return;
+        }
         prep.command = ["bash", Quickshell.shellDir + "/scripts/prepare-video.sh", videoFile, String(detailW), String(detailH), String(screen.width), String(screen.height)];
         prep.running = true;
     }
@@ -280,10 +295,33 @@ PanelWindow {
         syncMpv();
     }
 
+    // ── every video in the folder, prepared ahead of time so a pick starts at once ──
+    function prepareAll() {
+        if (prepAll.running || !videoDir)
+            return;
+        prepAll.command = ["bash", Quickshell.shellDir + "/scripts/prepare-all.sh", videoDir, String(detailW), String(detailH), String(screen.width), String(screen.height)];
+        prepAll.running = true;
+    }
+    onPrepareRequestChanged: prepareAll()
+    Process {
+        id: prepAll
+    }
+    Timer {
+        interval: 15000 // not during login
+        running: true
+        onTriggered: win.prepareAll()
+    }
+
     Process {
         id: prep
         stdout: StdioCollector {
-            onStreamFinished: win.prepared = text.trim()
+            onStreamFinished: {
+                const path = text.trim();
+                if (path) {
+                    win.prepared = path;
+                    win.preparedFor = win.videoFile;
+                }
+            }
         }
         stderr: StdioCollector {
             onStreamFinished: if (text.trim())

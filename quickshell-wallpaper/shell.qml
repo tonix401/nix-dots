@@ -19,6 +19,8 @@ ShellRoot {
     property int colorMode: 0
     property int style: 0
     property real gain: 1.25
+    property int prepareRequest: 0
+    readonly property string videoDir: Quickshell.env("HOME") + "/Pictures/Wallpapers"
 
     Variants {
         model: Quickshell.screens
@@ -30,6 +32,8 @@ ShellRoot {
             colorMode: root.colorMode
             style: root.style
             gain: root.gain
+            videoDir: root.videoDir
+            prepareRequest: root.prepareRequest
         }
     }
 
@@ -86,6 +90,10 @@ ShellRoot {
                 root.gain = Math.min(4, g);
                 root.save();
             }
+        }
+        // Prepares the folder's new videos in the background (the wallpaper menu calls this when it opens).
+        function prepareAll(): void {
+            root.prepareRequest++;
         }
         function status(): string {
             return JSON.stringify({
