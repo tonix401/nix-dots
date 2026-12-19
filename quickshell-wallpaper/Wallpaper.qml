@@ -1,40 +1,38 @@
 import QtQuick
-import QtMultimedia
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import qs
 
-// One screen's animated wallpaper, drawn as text in three GPU passes. The source (an effect shader or
-// a video) renders at 2x4 pixels per glyph cell; the cells pass averages that to one pixel per cell;
-// the ascii shader fills the screen in the chosen style (ramp, edges, braille, blocks). Nothing is
-// drawn while the desktop is covered (unless `keepPlaying`), and effects tick at `fps` instead of the
-// monitor's refresh rate.
-// Hidden while off, so awww's image shows. Raw videos (style 4) play in mpvpaper instead: it hands
-// NVDEC frames straight to the GPU (~4% CPU at 4K, against 13-23% through Qt), and this window hides.
+// One screen's animated wallpaper. Effects are drawn here as text in three GPU passes: the effect
+// shader renders at 2x4 pixels per glyph cell, the cells pass averages that to one pixel per cell, and
+// the ascii shader fills the screen in the chosen style (ramp, edges, braille, blocks, raw). Nothing
+// is drawn while the desktop is covered (unless `keepPlaying`), and effects tick at `fps` instead of
+// the monitor's refresh rate. Hidden while off, so awww's image shows.
+//
+// Videos play in mpvpaper instead, in every style: NVDEC hands frames straight to the GPU, display-
+// resample locks them to the refresh, and the text styles run as an mpv user shader (generated from
+// shaders/mpv-ascii.glsl.in). Qt's player timed frames by the system clock, which drifted against the
+// display and stuttered about once a minute. This window hides once mpv shows the video.
 PanelWindow {
     id: win
 
     required property var modelData
     property string effect: "" // a shaders/<effect>.frag
-    property string videoFile: "" // any video ffmpeg reads; shrunk by prepare-video.sh
+    property string videoFile: "" // any video mpv plays
     property int fps: 30
     property int colorMode: 0 // 0: palette, 1: the source's colours
     property int style: 0 // 0 ramp, 1 edges, 2 braille, 3 blocks, 4 raw (see shaders/ascii.frag)
     property real gain: 1.25 // brightness
-    property string videoDir: "" // prepared in the background by prepare-all.sh
-    property int prepareRequest: 0 // bumped to prepare the folder's videos again
     property bool keepPlaying: false // go on while windows cover the desktop, instead of pausing
 
     readonly property bool active: effect !== "" || videoFile !== ""
     readonly property bool running: active && (keepPlaying || !Covered.covered(screen))
-    readonly property bool rawVideo: style === 4 && videoFile !== "" // played by mpvpaper
     readonly property string ramp: " .:-=+*#%@"
     readonly property string atlasGlyphs: ramp + "|/-\\" // the edge glyphs follow the ramp
 
     // Grid from the screen, not the window: the window's size arrives a moment after it's shown.
-    // Even counts, because the h264 copy of a video needs them.
     readonly property int cellW: Math.max(4, Math.round(metrics.advanceWidth("M")))
     readonly property int cellH: Math.max(8, Math.round(metrics.height))
     readonly property int cols: Math.ceil(screen.width / cellW / 2) * 2
@@ -43,26 +41,16 @@ PanelWindow {
     readonly property int detailW: cols * 2
     readonly property int detailH: rows * 4
 
-    // Videos are prepared at a rate the refresh is a multiple of (50 on 100 Hz, 60 on 120 Hz), so each
-    // frame stays on screen equally long; 30 fps on 100 Hz alternates 3 and 4 refreshes and judders.
-    readonly property real refresh: Hyprland.monitorFor(screen)?.lastIpcObject?.refreshRate ?? 0
-    readonly property int videoFps: Math.round(refresh > 75 ? refresh / 2 : refresh)
-
     property real time: 0
     // frames left to seed Life at random: on start, and after a hide drops its texture
     property int seedFrames: 2
-    property string prepared: "" // the shrunk video; kept while the next one is being prepared
-    property string preparedFor: "" // the videoFile `prepared` belongs to
-    // Until a picked video is ready, the previous picture stays: the old video keeps playing (its
-    // `prepared` isn't cleared) or the last effect keeps animating.
-    readonly property bool videoShown: videoFile !== "" && prepared !== ""
+    // Until a picked video shows, the last effect keeps animating.
     property string lastEffect: ""
-    readonly property string shownEffect: effect || (videoShown ? "" : lastEffect)
+    readonly property string shownEffect: effect || (videoFile !== "" && !mpvShown ? lastEffect : "")
     readonly property string plainEffect: shownEffect === "life" ? "" : shownEffect // Life has its own loop
 
-
     screen: modelData
-    visible: active && !rawVideo
+    visible: active && !(videoFile !== "" && mpvShown)
     color: Colors.background
     WlrLayershell.layer: WlrLayer.Background
     WlrLayershell.namespace: "quickshell-wallpaper"
@@ -143,26 +131,11 @@ PanelWindow {
         // always a real shader: Qt's default one wants a `source` this item doesn't have
         fragmentShader: Qt.resolvedUrl(`shaders/${win.plainEffect || "rain"}.frag.qsb`)
     }
-    VideoOutput {
-        id: videoItem
-        visible: win.videoShown
-        width: win.detailW
-        height: win.detailH
-        fillMode: VideoOutput.Stretch
-    }
-    MediaPlayer {
-        id: player
-        videoOutput: videoItem
-        loops: MediaPlayer.Infinite
-        source: win.videoShown ? "file://" + win.prepared : ""
-        onSourceChanged: win.syncPlayer()
-        onMediaStatusChanged: win.syncPlayer()
-    }
     ShaderEffectSource {
         id: source
         width: win.detailW
         height: win.detailH
-        sourceItem: win.videoShown ? videoItem : effectItem
+        sourceItem: effectItem
         hideSource: true
         smooth: false
         textureSize: Qt.size(win.detailW, win.detailH)
@@ -244,49 +217,98 @@ PanelWindow {
         fragmentShader: Qt.resolvedUrl("shaders/ascii.frag.qsb")
     }
 
-    function syncPlayer() {
-        if (!player.source.toString())
-            player.stop();
-        else if (running && !rawVideo) // a raw video plays in mpvpaper
-            player.play();
-        else
-            player.pause();
-    }
-    onRunningChanged: {
-        syncPlayer();
-        mpvPause();
-    }
+    // ── videos: mpvpaper on this screen, driven over its IPC socket ──
+    readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR")
+    readonly property string mpvSocket: `${runtimeDir}/qs-wallpaper-mpv-${screen.name}.sock`
+    readonly property bool mpvConnected: mpvLink.item?.connected ?? false
+    property bool mpvShown: false // mpv has had time to put up its first frame
+    property string shaderFile: "" // the text shader mpv should run; "" for raw
+    property string startedShader: "" // the one mpv was started with
+    property int shaderSeq: 0 // a new file name per settings change, so mpv reads it again
+    // mpv can't measure the refresh through mpvpaper's libmpv rendering, and without it display-resample
+    // stays off and frames follow the system clock (the drift Qt's player had); so it gets told
+    readonly property real refresh: Hyprland.monitorFor(screen)?.lastIpcObject?.refreshRate ?? 0
+    onRefreshChanged: if (refresh > 0)
+        mpvSend(["set_property", "display-fps-override", refresh])
 
-    // ── raw video: mpvpaper on this screen, paused over its IPC socket while the desktop is covered ──
-    readonly property string mpvSocket: `${Quickshell.env("XDG_RUNTIME_DIR")}/qs-wallpaper-mpv-${screen.name}.sock`
+    // everything the generated shader depends on
+    readonly property string shaderSettings: JSON.stringify([style, colorMode, gain, String(Colors.background), String(Colors.dim), String(Colors.mid), String(Colors.bright), cellW, cellH, cols, rows])
+    onShaderSettingsChanged: if (videoFile)
+        writeShader()
 
-    // (Re)starts mpvpaper for the current video, or stops it. Not a binding, for the reason prepare() gives.
-    function syncMpv() {
-        mpv.running = false;
-        mpvLink.active = false;
-        if (!rawVideo)
+    // A new video goes into the running mpv (its last frame stays up until the new one shows), or
+    // starts mpv once the shader for it is written.
+    function syncVideo() {
+        if (!videoFile) {
+            mpv.running = false;
             return;
-        // display-resample retimes the video to the refresh rate and blends frames (interpolation), as
-        // the prepared copies do for the text styles
-        mpv.command = ["mpvpaper", "-o", `hwdec=nvdec loop-file=inf no-audio panscan=1.0 video-sync=display-resample interpolation tscale=oversample pause=${running ? "no" : "yes"} input-ipc-server=${mpvSocket}`, screen.name, videoFile];
+        }
+        if (mpvConnected)
+            mpvSend(["loadfile", videoFile]);
+        else if (!mpv.running)
+            writeShader();
+    }
+    onVideoFileChanged: syncVideo()
+    Component.onCompleted: syncVideo()
+
+    // Writes the text shader for the current settings (none for raw), then hands it over: to mpv
+    // if it is running, else by starting it.
+    function writeShader() {
+        if (style === 4) {
+            useShader("");
+            return;
+        }
+        shaderSeq++;
+        gen.running = false;
+        gen.command = ["bash", Quickshell.shellDir + "/scripts/mpv-shader.sh", `${runtimeDir}/qs-wallpaper-${screen.name}-${shaderSeq}.glsl`, String(cellW), String(cellH), String(cols), String(rows), atlasGlyphs, String(ramp.length), String(style), String(colorMode), gain.toFixed(3), String(Colors.background), String(Colors.dim), String(Colors.mid), String(Colors.bright)];
+        gen.running = true;
+    }
+
+    function useShader(path) {
+        shaderFile = path;
+        if (mpvConnected)
+            mpvSend(path ? ["change-list", "glsl-shaders", "set", path] : ["change-list", "glsl-shaders", "clr", ""]);
+        else if (!mpv.running && videoFile)
+            startMpv();
+    }
+
+    function startMpv() {
+        startedShader = shaderFile;
+        // display-resample retimes the video to the refresh rate; interpolation blends at the frame
+        // boundaries a 30 fps video can't hit evenly on 100 Hz
+        const opts = `hwdec=nvdec loop-file=inf no-audio panscan=1.0 video-sync=display-resample interpolation tscale=oversample pause=${running ? "no" : "yes"} input-ipc-server=${mpvSocket}` + (refresh > 0 ? ` display-fps-override=${refresh}` : "") + (shaderFile ? ` glsl-shaders=${shaderFile}` : "");
+        mpv.command = ["mpvpaper", "-o", opts, screen.name, videoFile];
         mpv.running = true;
     }
-    onRawVideoChanged: {
-        syncMpv();
-        syncPlayer();
-    }
 
-    function mpvPause() {
-        if (mpvLink.item?.connected) {
-            mpvLink.item.write(JSON.stringify({
-                command: ["set_property", "pause", !running]
-            }) + "\n");
-            mpvLink.item.flush();
+    function mpvSend(command) {
+        if (!mpvConnected)
+            return;
+        mpvLink.item.write(JSON.stringify({
+            command: command
+        }) + "\n");
+        mpvLink.item.flush();
+    }
+    onRunningChanged: mpvSend(["set_property", "pause", !running])
+
+    Process {
+        id: gen
+        stdout: StdioCollector {
+            onStreamFinished: if (text.trim())
+                win.useShader(text.trim())
+        }
+        stderr: StdioCollector {
+            onStreamFinished: if (text.trim())
+                console.warn("mpv-shader:", text.trim())
         }
     }
 
     Process {
         id: mpv
+        onRunningChanged: if (!running) {
+            win.mpvShown = false;
+            mpvLink.active = false;
+        }
         stderr: StdioCollector {
             onStreamFinished: if (text.trim())
                 console.warn("mpvpaper:", text.trim().slice(-500))
@@ -301,77 +323,29 @@ PanelWindow {
         onLoaded: item.connected = true
         sourceComponent: Socket {
             path: win.mpvSocket
-            onConnectionStateChanged: if (connected)
-                win.mpvPause()
+            onConnectionStateChanged: if (connected) {
+                win.mpvSend(["set_property", "pause", !win.running]);
+                if (win.refresh > 0) // in case Hyprland's answer came after mpv started
+                    win.mpvSend(["set_property", "display-fps-override", win.refresh]);
+                if (win.shaderFile !== win.startedShader) // settings changed while mpv was starting
+                    win.useShader(win.shaderFile);
+                shown.start();
+            }
             onError: mpvLink.active = false
         }
     }
     Timer {
         interval: 300
         repeat: true
-        running: mpv.running && !mpvLink.item?.connected
+        running: mpv.running && !win.mpvConnected
         onTriggered: {
             mpvLink.active = false;
             mpvLink.active = true;
         }
     }
-
-    // The command is set here, not bound: a binding may still hold the old path when this runs.
-    function prepare() {
-        prep.running = false;
-        if (!videoFile) {
-            prepared = "";
-            preparedFor = "";
-            return;
-        }
-        if (videoFps <= 0)
-            return; // runs again once Hyprland has told us the refresh rate
-        prep.command = ["bash", Quickshell.shellDir + "/scripts/prepare-video.sh", videoFile, String(detailW), String(detailH), String(screen.width), String(screen.height), String(videoFps)];
-        prep.running = true;
-    }
-    onVideoFileChanged: {
-        prepare();
-        syncMpv();
-    }
-    onDetailWChanged: prepare()
-    onVideoFpsChanged: prepare()
-    onDetailHChanged: prepare()
-    Component.onCompleted: {
-        prepare();
-        syncMpv();
-    }
-
-    // ── every video in the folder, prepared ahead of time so a pick starts at once ──
-    function prepareAll() {
-        if (prepAll.running || !videoDir || videoFps <= 0)
-            return;
-        prepAll.command = ["bash", Quickshell.shellDir + "/scripts/prepare-all.sh", videoDir, String(detailW), String(detailH), String(screen.width), String(screen.height), String(videoFps)];
-        prepAll.running = true;
-    }
-    onPrepareRequestChanged: prepareAll()
-    Process {
-        id: prepAll
-    }
     Timer {
-        interval: 15000 // not during login
-        running: true
-        onTriggered: win.prepareAll()
-    }
-
-    Process {
-        id: prep
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const path = text.trim();
-                if (path) {
-                    win.prepared = path;
-                    win.preparedFor = win.videoFile;
-                }
-            }
-        }
-        stderr: StdioCollector {
-            onStreamFinished: if (text.trim())
-                console.warn("prepare-video:", text.trim())
-        }
+        id: shown
+        interval: 500 // mpv's socket is up a moment before its first frame
+        onTriggered: win.mpvShown = true
     }
 }
