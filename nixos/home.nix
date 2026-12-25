@@ -134,17 +134,6 @@ in
     keybinds = { name = "Keybind Reference"; icon = "preferences-desktop-keyboard-shortcuts"; comment = "List the Hyprland keybinds"; };
     clipboard = { name = "Clipboard History"; icon = "edit-paste"; comment = "Paste from the clipboard history"; };
     power = { name = "Power Menu"; icon = "system-shutdown"; comment = "Shut down, reboot, lock or log out"; };
-  } // {
-    # ntopng is a web UI (services.ntopng in common.nix), so the entry opens it in the default browser
-    ntopng = {
-      name = "ntopng";
-      genericName = "Network Traffic Monitor";
-      comment = "Live and historical network traffic dashboard";
-      icon = "network-wired";
-      exec = "xdg-open http://localhost:3000";
-      terminal = false;
-      categories = [ "Network" "Monitor" ];
-    };
   };
 
   # Shadows the profile's anki.desktop: ~/.local/share/applications beats every profile in XDG_DATA_DIRS,

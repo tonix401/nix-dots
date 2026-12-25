@@ -280,13 +280,6 @@ in
     package = pkgs.wireshark;
   };
 
-  # Traffic dashboard with history at http://localhost:3000 (first login admin/admin, it asks for a new password)
-  services.ntopng = {
-    enable = true;
-    interfaces = [ "any" ];
-    httpPort = 3000;
-  };
-
   environment.systemPackages = with pkgs; [
     sddmTheme
     git
