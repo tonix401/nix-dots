@@ -1,10 +1,25 @@
 # The laptop. Everything shared is in ../../common.nix and ../../home.nix.
-{ ... }:
+{ pkgs, ... }:
 
 {
   imports = [ ./hardware-configuration.nix ];
 
   networking.hostName = "nixtop";
+
+  boot.kernelModules = ["msr"];
+  systemd.services.disable-bd-prochot = {
+	description = "Ignore BD PROCHOT from embedded controller (cpu throttling while slow charging)";
+	wantedBy = [ "multi-user.target"];
+	serviceConfig = {
+		Type = "oneshot";
+		RemainAfterExit = true;
+	};
+	path = [ pkgs.msr-tools ];
+	script = ''
+		v=$(rdmsr -c 0x1FC)
+		wrmsr -a 0x1FC $(( v & ~1 ))
+	'';
+  };
 
   # Chromium: force-installed extensions (ExtensionInstallForcelist). No full uBlock Origin: it is MV2 and gone
   # from the Web Store, so uBlock Origin Lite is the Chromium one.
