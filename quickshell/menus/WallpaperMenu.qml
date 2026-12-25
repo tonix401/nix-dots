@@ -484,10 +484,7 @@ PanelWindow {
                         })
                 }
 
-                // the glyph size; narrow, so the row's other labels keep their room
                 Dropdown {
-                    Layout.fillWidth: false
-                    Layout.preferredWidth: 84
                     icon: 0xf027f // format-size
                     value: root.anim.cellSize ?? 15
                     // a size set over IPC outside the list shows too
@@ -571,11 +568,11 @@ PanelWindow {
                     value: root.anim.background ?? "off"
                     options: [
                         {
-                            label: "Pause hidden",
+                            label: "Pauses", // while windows cover it; short, as the six pills share the row
                             value: "off"
                         },
                         {
-                            label: "Keep playing",
+                            label: "Plays",
                             value: "on"
                         }
                     ]
