@@ -40,7 +40,7 @@ PanelWindow {
                     path: e,
                     kind: "effect"
                 })), ...videos]
-    property var anim: ({}) // the wallpaper instance's status: {effect, video, fps, colors, style, brightness, effects}
+    property var anim: ({}) // the wallpaper instance's status: {effect, video, fps, colors, style, cellSize, brightness, background, refresh, playing, effects, ...}
     readonly property string animActive: anim.effect || anim.video || "" // effect name or video path
     property int previewRev: 0 // bumped when new video thumbnails exist, so tiles reload them
     property string openDropdown: "" // the animated-settings dropdown that is open, if any
@@ -186,9 +186,14 @@ PanelWindow {
     function apply(w) {
         if (w.kind) {
             // Effects draw in the current theme's colours, so only a video re-themes (from its thumbnail).
-            animCall(["set", w.path], {});
+            // matugen first (~100 ms): the video's shader then starts in its theme, not swapped mid-fade.
+            // A video added since the menu opened may have no thumbnail yet: make it here (as video-previews.sh).
             if (w.kind === "video")
-                Quickshell.execDetached(["matugen", "image", `${videoPreviewDir}/${w.stem}.png`, "--prefer", "saturation"]);
+                Quickshell.execDetached(["sh", "-c", `[ -e "$1" ] || ffmpeg -loglevel error -ss 2 -i "$3" -frames:v 1 -vf scale=480:201:force_original_aspect_ratio=increase,crop=480:201 "$1"
+                    timeout 5 matugen image "$1" --prefer saturation
+                    exec qs -p "$2" ipc call wallpaper set "$3"`, "sh", `${videoPreviewDir}/${w.stem}.png`, animDir, w.path]);
+            else
+                animCall(["set", w.path], {});
             Menus.close();
             return;
         }
@@ -439,7 +444,7 @@ PanelWindow {
                 }
             }
 
-            // ── animated: style, colours, frame rate and brightness, in place of the direction filter ──
+            // ── animated: style, size, colours, frame rate, brightness and background, in place of the direction filter ──
             RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 30
@@ -476,6 +481,24 @@ PanelWindow {
                     onToggle: root.toggleDropdown("style")
                     onPicked: v => root.animSet(["style", v], {
                             style: v
+                        })
+                }
+
+                // the glyph size; narrow, so the row's other labels keep their room
+                Dropdown {
+                    Layout.fillWidth: false
+                    Layout.preferredWidth: 84
+                    icon: 0xf027f // format-size
+                    value: root.anim.cellSize ?? 15
+                    // a size set over IPC outside the list shows too
+                    options: [...new Set([8, 10, 12, 15, 18, 24, value])].sort((a, b) => a - b).map(px => ({
+                                label: `${px} px`,
+                                value: px
+                            }))
+                    open: root.openDropdown === "cellSize"
+                    onToggle: root.toggleDropdown("cellSize")
+                    onPicked: v => root.animSet(["cellSize", String(v)], {
+                            cellSize: v
                         })
                 }
 
