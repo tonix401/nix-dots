@@ -7,7 +7,7 @@ import qs
 // so a stalled video or shader can't freeze the bar. Off by default: awww's image shows until
 //   qs -p ~/.config/quickshell-wallpaper ipc call wallpaper set <effect>|/path/to/video.mp4
 // then `style ramp|edges|braille|blocks|raw`, `colors palette|source`, `setFps <n>`, `brightness <x>`,
-// `background on|off` (keep playing while covered).
+// `background on|off` (keep playing while covered), `cellSize <px>` (glyph size).
 // `status` lists the effects and styles. Remembered across restarts.
 ShellRoot {
     id: root
@@ -21,6 +21,7 @@ ShellRoot {
     property int style: 0
     property real gain: 1.25
     property bool keepPlaying: false
+    property int cellSize: 15
 
     Variants {
         id: wallpapers
@@ -34,6 +35,7 @@ ShellRoot {
             style: root.style
             gain: root.gain
             keepPlaying: root.keepPlaying
+            cellSize: root.cellSize
         }
     }
 
@@ -45,7 +47,8 @@ ShellRoot {
             colorMode: colorMode,
             style: styles[style],
             gain: gain,
-            keepPlaying: keepPlaying
+            keepPlaying: keepPlaying,
+            cellSize: cellSize
         }) + "\n");
     }
 
@@ -101,6 +104,24 @@ ShellRoot {
             root.keepPlaying = mode === "on";
             root.save();
         }
+        // the glyphs' font size in px, 6 to 48: smaller is finer
+        function cellSize(x: string): void {
+            const n = parseInt(x);
+            if (n > 0) {
+                root.cellSize = Math.max(6, Math.min(48, n));
+                root.save();
+            }
+        }
+        // from scripts/scale-video.sh before a transcode: "yes" if a screen still wants this copy
+        function wants(path: string): string {
+            return wallpapers.instances.some(w => w.videoFile && w.style !== 4 && w.scaledFile === path) ? "yes" : "no";
+        }
+        // from scripts/scale-video.sh: the scaled copy of this video is ready
+        function scaled(video: string): void {
+            for (const w of wallpapers.instances)
+                if (w.videoFile === video)
+                    w.syncVideo();
+        }
         function status(): string {
             const first = wallpapers.instances[0];
             return JSON.stringify({
@@ -111,11 +132,13 @@ ShellRoot {
                 style: root.styles[root.style],
                 brightness: root.gain,
                 background: root.keepPlaying ? "on" : "off",
+                cellSize: root.cellSize,
                 // what the first screen actually runs: effects every fpsDivisor-th refresh, videos at their own rate
                 refresh: first?.refresh ?? 0,
                 fpsDivisor: first?.frameDivisor ?? 1,
                 appliedFps: first?.appliedFps ?? root.fps,
                 videoFps: first?.videoFps ?? 0,
+                playing: first?.onScreen?.file ?? "", // the original or its scaled copy
                 effects: root.effects,
                 styles: root.styles,
                 covered: Covered.monitors
@@ -138,6 +161,7 @@ ShellRoot {
                 root.style = Math.max(0, root.styles.indexOf(s.style ?? "ramp"));
                 root.gain = s.gain ?? 1.25;
                 root.keepPlaying = s.keepPlaying ?? false;
+                root.cellSize = Math.max(6, Math.min(48, parseInt(s.cellSize) || 15)); // as the IPC allows
             } catch (e) {}
         }
     }

@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Writes the mpv text shader for videos: shaders/mpv-ascii.glsl.in with the grid, the settings and the
-# glyph atlas filled in. The atlas (the glyphs in JetBrainsMono Nerd Font at 15 px, as Wallpaper.qml
+# glyph atlas filled in. The atlas (the glyphs in JetBrainsMono Nerd Font at <fontPx>, as Wallpaper.qml
 # draws them) is rendered with ImageMagick once per cell size and cached. Earlier shaders of the same
-# prefix are deleted: mpv has them compiled already.
+# prefix go once they're a minute old: a player that is still starting may not have read its file yet
+# (deleting them at once left it without a shader), and a running one has its shader compiled.
 # Usage: mpv-shader.sh <out.glsl> <cellW> <cellH> <cols> <rows> <glyphs> <rampCount>
-#                      <style 0-3> <colorMode 0|1> <gain> <#bg> <#dim> <#mid> <#bright>
+#                      <style 0-3> <colorMode 0|1> <gain> <#bg> <#dim> <#mid> <#bright> <fontPx>
 set -euo pipefail
 out=$1 cw=$2 ch=$3 cols=$4 rows=$5 glyphs=$6 nramp=$7 style=$8 colormode=$9 gain=${10}
-bg=${11} dim=${12} mid=${13} bright=${14}
+bg=${11} dim=${12} mid=${13} bright=${14} px=${15}
 here=$(cd "$(dirname "$0")/.." && pwd)
 
 cache=$HOME/.cache/box-dots
-atlas=$cache/mpv-atlas-${cw}x$ch-$(printf '%s' "$glyphs" | md5sum | cut -c1-8).hex
+atlas=$cache/mpv-atlas-${px}px-${cw}x$ch-$(printf '%s' "$glyphs" | md5sum | cut -c1-8).hex
 if [ ! -e "$atlas" ] || [ "$0" -nt "$atlas" ]; then
     mkdir -p "$cache"
     font=$(fc-match -f '%{file}' "JetBrainsMono Nerd Font")
@@ -25,12 +26,13 @@ if [ ! -e "$atlas" ] || [ "$0" -nt "$atlas" ]; then
             \\) g='\\' ;;
             @) g='\@' ;;
         esac
-        magick -size "${cw}x$ch" xc:black -font "$font" -density 72 -pointsize 15 -fill white \
+        magick -size "${cw}x$ch" xc:black -font "$font" -density 72 -pointsize "$px" -fill white \
             -gravity center -annotate +0+0 "$g" "$tmp/$i.png"
         cells+=("$tmp/$i.png")
     done
     magick "${cells[@]}" +append -colorspace gray -depth 8 "gray:$tmp/atlas.raw"
-    od -An -v -tx1 "$tmp/atlas.raw" | tr -d ' \n' > "$atlas"
+    # into place whole: another screen's run may be reading it
+    od -An -v -tx1 "$tmp/atlas.raw" | tr -d ' \n' > "$atlas.$$" && mv "$atlas.$$" "$atlas"
 fi
 
 vec3() { # #rrggbb -> vec3(r, g, b)
@@ -57,8 +59,6 @@ s=${s//@MID@/$(vec3 "$mid")}
 s=${s//@BRIGHT@/$(vec3 "$bright")}
 s=${s//@ATLAS@/$(<"$atlas")}
 
-for old in "${out%-*}"-*.glsl; do
-    [ "$old" != "$out" ] && [ -e "$old" ] && rm -f "$old"
-done
+find "$(dirname "$out")" -maxdepth 1 -name "$(basename "${out%-*}")-*.glsl" ! -newermt '-60 seconds' -delete
 printf '%s\n' "$s" > "$out.tmp" && mv "$out.tmp" "$out"
 echo "$out"

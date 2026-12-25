@@ -15,7 +15,9 @@ import qs
 // Videos play in mpvpaper instead, in every style: NVDEC hands frames straight to the GPU, display-
 // resample locks them to the refresh, and the text styles run as an mpv user shader (generated from
 // shaders/mpv-ascii.glsl.in). Qt's player timed frames by the system clock, which drifted against the
-// display and stuttered about once a minute. This window hides once mpv shows the video.
+// display and stuttered about once a minute. The text styles play a copy scaled down to the detail grid,
+// which looks the same through the shader at a fraction of the decoding. This window hides once mpv
+// shows the video.
 PanelWindow {
     id: win
 
@@ -27,6 +29,7 @@ PanelWindow {
     property int style: 0 // 0 ramp, 1 edges, 2 braille, 3 blocks, 4 raw (see shaders/ascii.frag)
     property real gain: 1.25 // brightness
     property bool keepPlaying: false // go on while windows cover the desktop, instead of pausing
+    property int cellSize: 15 // the glyphs' font size in px; the grid follows
 
     readonly property bool active: effect !== "" || videoFile !== ""
     readonly property bool running: active && (keepPlaying || !Covered.covered(screen))
@@ -34,7 +37,9 @@ PanelWindow {
     readonly property string atlasGlyphs: ramp + "|/-\\" // the edge glyphs follow the ramp
 
     // Grid from the screen, not the window: the window's size arrives a moment after it's shown.
-    readonly property int cellW: Math.max(4, Math.round(metrics.advanceWidth("M")))
+    // advanceWidth() is a call, not a property: naming the size makes the binding follow it (it was stuck
+    // at the default font's width)
+    readonly property int cellW: Math.max(4, Math.round(metrics.font.pixelSize > 0 ? metrics.advanceWidth("M") : 0))
     readonly property int cellH: Math.max(8, Math.round(metrics.height))
     readonly property int cols: Math.ceil(screen.width / cellW / 2) * 2
     readonly property int rows: Math.ceil(screen.height / cellH / 2) * 2
@@ -77,7 +82,7 @@ PanelWindow {
     FontMetrics {
         id: metrics
         font.family: "JetBrainsMono Nerd Font"
-        font.pixelSize: 15
+        font.pixelSize: win.displayCellSize
     }
 
     FrameAnimation {
@@ -99,8 +104,7 @@ PanelWindow {
             return;
         freshlyMapped = !visible;
         windowWanted = true;
-        const next = effect;
-        crossfade(() => displayEffect = next);
+        crossfade(() => displayEffect = effect);
     }
     onDisplayEffectChanged: {
         seedFrames = 2;
@@ -108,25 +112,36 @@ PanelWindow {
             lastEffect = displayEffect;
     }
     onStyleChanged: {
-        const next = style;
-        crossfade(() => displayStyle = next);
+        crossfade(() => displayStyle = style);
     }
     onColorModeChanged: {
-        const next = colorMode;
-        crossfade(() => displayColorMode = next);
+        crossfade(() => displayColorMode = colorMode);
     }
+    onCellSizeChanged: {
+        crossfade(() => displayCellSize = cellSize);
+    }
+    // a new grid gives Life's feedback texture a new size, blank: seed it again
+    onColsChanged: seedFrames = 2
+    onRowsChanged: seedFrames = 2
 
-    // ── crossfade for changes inside this window (effect, style, colours) ──
+    // ── crossfade for changes inside this window (effect, style, colours, cell size) ──
     // Hyprland fades layers, not what one window draws, so: a snapshot of the current frame goes on
     // top, the change happens underneath, and the snapshot fades out.
     // bound until the first crossfade sets them, so a restart starts with the saved settings
     property string displayEffect: effect
     property int displayStyle: style
     property int displayColorMode: colorMode
+    property int displayCellSize: cellSize
     property bool snapshotPending: false
     property var pendingChange: null
+    // The changes read the current values when they run, so a late one can't undo a newer setting.
     function crossfade(change) {
         if (!visible || mpvShown || !displayEffect) { // nothing of this window on screen to fade from
+            if (pendingChange) // one still waiting for a snapshot (no frame came, e.g. under fullscreen)
+                pendingChange();
+            pendingChange = null;
+            snapshotPending = false;
+            snapshot.opacity = 0;
             change();
             return;
         }
@@ -324,33 +339,76 @@ PanelWindow {
     // new one's first frame is up. This window stays mapped underneath a video (paused, so it costs
     // nothing) and draws an effect before mpv stops when switching back.
     readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR")
-    property string shaderFile: "" // the text shader mpv should run; "" for raw
-    property int shaderSeq: 0 // a new file name per settings change, so mpv reads it again
+    property string textShader: "" // the newest text shader file (kept for a scaled copy while raw)
+    property string textShaderFor: "" // the `shaderSettings` it was written for
+    // a new file name per settings change, so mpv reads it again; from the clock, so a restart doesn't reuse one
+    property int shaderSeq: Date.now() % 1000000000
+    property bool genAgain: false // settings changed while the generator ran
+    property string genFailedFor: "" // the settings the generator last failed on
     property var onScreen: null // the player showing the video
     property var incoming: null // the player starting the next one
-    property bool startPending: false // `incoming` starts once its shader is written
+    property bool startPending: false // `incoming` starts once a shader for the current settings is written
+    property string pendingFile: "" // the file it starts
+    property bool awaitingPosition: false // `incoming` waits for the on-screen player's position
     readonly property bool mpvShown: onScreen !== null && onScreen.shown
     readonly property real videoFps: (onScreen ?? incoming)?.videoFps ?? 0
+
+    // The text styles play a copy scaled to the detail grid (scripts/scale-video.sh), made on first use
+    // per video and cell size; the original plays until it's ready. Raw plays the original.
+    readonly property string scaledDir: Quickshell.env("HOME") + "/.cache/box-dots/wallpaper-videos/scaled/"
+    // the name and a hash of the whole path: foo.mp4 and foo.webm, or foo and foo-bar, don't share copies
+    readonly property string scaledPrefix: videoFile ? `${scaledDir}${videoFile.replace(/^.*\//, "").replace(/\.[^.]*$/, "")}-${Qt.md5(videoFile).slice(0, 8)}-` : ""
+    // "s": made at the screen's shape (the copies before it were zoomed in)
+    readonly property string scaledFile: videoFile ? `${scaledPrefix}${detailW}x${detailH}s.mp4` : ""
+    // A new video or a switch between raw and text syncs at once; a new grid (cell size) once it has
+    // settled, so stepping through sizes doesn't start a transcode for each.
+    readonly property string videoKey: videoFile ? JSON.stringify([videoFile, style === 4]) : ""
+    property string syncedScaled: "" // the scaledFile the last sync asked for
+    property bool scaleAgain: false
+    onVideoKeyChanged: {
+        retryDelay = 3000;
+        syncVideo();
+    }
+    onScaledFileChanged: if (videoFile && scaledFile !== syncedScaled)
+        gridSettle.restart()
+    Timer {
+        id: gridSettle
+        interval: 1000
+        onTriggered: if (win.scaledFile !== win.syncedScaled)
+            win.syncVideo()
+    }
+
+    // In raw, a player of an original shows it as it is. A scaled copy always runs the text shader, also
+    // while it fades out after a switch to raw (as it is, it's a blurry thumbnail), and so does an
+    // original in a text style.
+    function shaderFor(player) {
+        return style === 4 && !player.file.startsWith(scaledDir) ? "" : textShader;
+    }
+    function playsThisVideo(player) {
+        return !!player && player.file !== "" && (player.file === videoFile || player.file.startsWith(scaledPrefix));
+    }
 
     Mpv {
         id: mpvA
         output: win.screen.name
         slot: "a"
-        shader: win.shaderFile
+        shader: win.shaderFor(mpvA)
         paused: !win.running
         refresh: win.refresh
         onShownChanged: if (shown)
             win.promote(mpvA)
+        onDied: win.playerDied(mpvA)
     }
     Mpv {
         id: mpvB
         output: win.screen.name
         slot: "b"
-        shader: win.shaderFile
+        shader: win.shaderFor(mpvB)
         paused: !win.running
         refresh: win.refresh
         onShownChanged: if (shown)
             win.promote(mpvB)
+        onDied: win.playerDied(mpvB)
     }
 
     // The incoming player's first frame is up: it takes over. Hyprland fades the new layer in
@@ -362,6 +420,7 @@ PanelWindow {
         const old = onScreen;
         onScreen = player;
         incoming = null;
+        retryDelay = 3000;
         if (old && old !== player) {
             retiring = old;
             retire.restart();
@@ -378,7 +437,33 @@ PanelWindow {
         }
     }
 
+    // An mpvpaper that exited by itself (crash, unreadable file, GPU reset): forget it, try again in a moment.
+    function playerDied(player) {
+        if (onScreen === player)
+            onScreen = null;
+        if (incoming === player) {
+            incoming = null;
+            startPending = false;
+        }
+        if (videoFile) {
+            retryVideo.interval = retryDelay; // (a running Timer restarts on a new interval)
+            retryVideo.restart();
+            retryDelay = Math.min(60000, retryDelay * 2);
+        }
+    }
+    // 3 s, doubling up to a minute for a file that keeps failing; back to 3 s once a video shows or
+    // another is picked
+    property int retryDelay: 3000
+    Timer {
+        id: retryVideo
+        onTriggered: if (win.videoFile)
+            win.syncVideo()
+    }
+
     function stopVideos() {
+        retryVideo.stop();
+        stopAfterSwap.stop();
+        stopAnyway.stop();
         effectFramePending = false;
         mpvA.stop();
         mpvB.stop();
@@ -387,14 +472,24 @@ PanelWindow {
         startPending = false;
     }
 
-    // everything the generated shader depends on
-    readonly property string shaderSettings: JSON.stringify([style, colorMode, gain, String(Colors.background), String(Colors.dim), String(Colors.mid), String(Colors.bright), cellW, cellH, cols, rows])
-    onShaderSettingsChanged: if (videoFile)
-        writeShader()
+    // everything the generated shader depends on; in the source's colours only the background is the theme's
+    readonly property string shaderSettings: JSON.stringify([style, colorMode, gain, String(Colors.background), ...(colorMode === 0 ? [String(Colors.dim), String(Colors.mid), String(Colors.bright)] : []), displayCellSize, cellW, cellH, cols, rows])
+    // Batched: a matugen run changes the four colours one after another, and a video switch brings one.
+    // A shader per colour made mpv swap through half-themed shaders (and raced the file cleanup).
+    onShaderSettingsChanged: shaderBatch.restart()
+    Timer {
+        id: shaderBatch
+        interval: 150
+        onTriggered: if (win.videoFile)
+            win.writeShader()
+    }
 
     function syncVideo() {
+        syncedScaled = scaledFile;
         if (!videoFile) {
-            // back to an effect: mpv stops once this window has a frame of it up; off: awww shows
+            // back to an effect: mpv stops once this window has a frame of it up; off: awww shows.
+            // A video still waiting to start doesn't.
+            startPending = false;
             if (active) {
                 effectFramePending = true;
                 stopAnyway.restart();
@@ -403,14 +498,15 @@ PanelWindow {
             }
             return;
         }
+        // a switch to an effect just before may still be about to stop the players: not this video's
         effectFramePending = false;
         stopAnyway.stop();
-        incoming = onScreen === mpvA ? mpvB : mpvA;
-        incoming.stop();
-        startPending = true;
-        writeShader();
+        stopAfterSwap.stop();
+        if (style === 4)
+            play(videoFile);
+        else
+            lookupScaled();
     }
-    onVideoFileChanged: syncVideo()
     onActiveChanged: if (!active) {
         stopVideos();
         windowWanted = false;
@@ -456,36 +552,130 @@ PanelWindow {
         }
     }
 
-    // Writes the text shader for the current settings (none for raw), then hands it over: the players
-    // take `shaderFile` (a running mpv swaps it over IPC), and a pending start goes ahead with it.
+    // Starts `file` in the free player, unless it's already playing or starting. Picking the video
+    // on screen again cancels a switch still starting.
+    function play(file) {
+        if (onScreen?.file === file) {
+            if (incoming) {
+                incoming.stop();
+                incoming = null;
+            }
+            startPending = false;
+            return;
+        }
+        if (incoming && (startPending || awaitingPosition ? pendingFile : incoming.file) === file)
+            return;
+        incoming = onScreen === mpvA ? mpvB : mpvA;
+        incoming.stop();
+        awaitingPosition = false;
+        pendingFile = file;
+        startPending = true;
+        startIfReady();
+    }
+    // A text style waits for its shader, so the first frame already shows as text.
+    // A failed generator doesn't run again for the same settings: the video starts without the new shader.
+    function startIfReady() {
+        if (!startPending || !incoming || !videoFile)
+            return;
+        if (style !== 4 && textShaderFor !== shaderSettings && genFailedFor !== shaderSettings) {
+            writeShader();
+            return;
+        }
+        startPending = false;
+        const player = incoming;
+        const file = pendingFile;
+        // the copy is a few hundred pixels: the default upscaler would spend more than the decoding saves
+        const opts = file === videoFile ? "" : "scale=bilinear";
+        // The same video in another file (its copy taking over, a new size, raw <-> text): start where
+        // the one on screen is, a moment ahead for the new player's startup, not from the beginning.
+        if (!playsThisVideo(onScreen)) {
+            player.start(file, opts);
+            return;
+        }
+        awaitingPosition = true;
+        onScreen.position((pos, duration) => {
+            if (incoming !== player || startPending || player.file !== "")
+                return; // superseded meanwhile
+            awaitingPosition = false;
+            const at = duration > 0 ? (pos + (onScreen?.paused ? 0 : 0.4)) % duration : 0;
+            player.start(file, (opts ? opts + " " : "") + `start=${at.toFixed(2)}`);
+        });
+    }
+
+    // Writes the text shader for the current settings (none for raw); the players swap to it over IPC.
+    // One run at a time: restarting a running Process didn't (as in Mpv.qml), and dropped the newest.
     function writeShader() {
-        if (style === 4) {
-            useShader("");
+        if (style === 4)
+            return;
+        if (gen.running) {
+            genAgain = true;
             return;
         }
         shaderSeq++;
-        gen.running = false;
-        gen.command = ["bash", Quickshell.shellDir + "/scripts/mpv-shader.sh", `${runtimeDir}/qs-wallpaper-${screen.name}-${shaderSeq}.glsl`, String(cellW), String(cellH), String(cols), String(rows), atlasGlyphs, String(ramp.length), String(style), String(colorMode), gain.toFixed(3), String(Colors.background), String(Colors.dim), String(Colors.mid), String(Colors.bright)];
+        gen.out = `${runtimeDir}/qs-wallpaper-${screen.name}-${shaderSeq}.glsl`;
+        gen.settings = shaderSettings;
+        gen.command = ["bash", Quickshell.shellDir + "/scripts/mpv-shader.sh", gen.out, String(cellW), String(cellH), String(cols), String(rows), atlasGlyphs, String(ramp.length), String(style), String(colorMode), gain.toFixed(3), String(Colors.background), String(Colors.dim), String(Colors.mid), String(Colors.bright), String(displayCellSize)];
         gen.running = true;
-    }
-
-    function useShader(path) {
-        shaderFile = path;
-        if (startPending && incoming && videoFile) {
-            startPending = false;
-            incoming.start(videoFile);
-        }
     }
 
     Process {
         id: gen
-        stdout: StdioCollector {
-            onStreamFinished: if (text.trim())
-                win.useShader(text.trim())
+        property string out
+        property string settings
+        onExited: code => {
+            if (code === 0) {
+                win.textShader = out;
+                win.textShaderFor = settings;
+            } else {
+                win.genFailedFor = settings;
+                console.warn("mpv-shader.sh failed with", code);
+            }
+            // queued for settings that have changed since (not just a start waiting for this run)
+            if (win.genAgain) {
+                win.genAgain = false;
+                if (win.shaderSettings !== settings)
+                    win.writeShader();
+            }
+            win.startIfReady();
         }
         stderr: StdioCollector {
             onStreamFinished: if (text.trim())
                 console.warn("mpv-shader:", text.trim())
+        }
+    }
+
+    // Plays the scaled copy if it's there; else the original, and the script makes the copy and calls
+    // `scaled`, which looks again.
+    function lookupScaled() {
+        if (scaler.running) {
+            scaleAgain = true;
+            return;
+        }
+        scaler.file = scaledFile;
+        scaler.command = ["bash", Quickshell.shellDir + "/scripts/scale-video.sh", videoFile, scaledFile, String(detailW), String(detailH), String(screen.width), String(screen.height), Quickshell.shellDir];
+        scaler.running = true;
+    }
+
+    Process {
+        id: scaler
+        property string file
+        onExited: code => {
+            if (win.scaleAgain || file !== win.scaledFile) { // settled on another video or size meanwhile
+                win.scaleAgain = false;
+                if (win.videoFile && win.style !== 4)
+                    win.lookupScaled();
+                return;
+            }
+            if (!win.videoFile || win.style === 4)
+                return;
+            if (code === 0)
+                win.play(file);
+            else if (!win.playsThisVideo(win.incoming ?? win.onScreen)) // an older size goes on until then
+                win.play(win.videoFile);
+        }
+        stderr: StdioCollector {
+            onStreamFinished: if (text.trim())
+                console.warn("scale-video:", text.trim())
         }
     }
 }
