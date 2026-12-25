@@ -7,6 +7,7 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     vec2 grid;
     float time;
+    float cellPx; // glyph cell height in px: speeds and lengths are tuned for 20 (the 15 px font)
 };
 
 float hash(float n) {
@@ -14,8 +15,9 @@ float hash(float n) {
 }
 
 float drop(vec2 c, float seed) {
-    float speed = 3.0 + hash(c.x + seed) * 9.0; // cells per second
-    float len = 6.0 + hash(c.x + seed + 7.0) * 26.0;
+    float k = 20.0 / max(cellPx, 1.0); // so the same on screen at every cell size
+    float speed = (3.0 + hash(c.x + seed) * 9.0) * k; // cells per second
+    float len = (6.0 + hash(c.x + seed + 7.0) * 26.0) * k;
     float period = grid.y + len + hash(c.x + seed + 3.0) * grid.y * 1.5;
     float head = mod(time * speed + hash(c.x + seed + 11.0) * period, period);
     float d = head - c.y; // cells behind the head

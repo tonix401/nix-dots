@@ -188,6 +188,7 @@ PanelWindow {
         property vector2d grid: Qt.vector2d(win.cols, win.rows)
         property real time: win.time
         property real aspect: win.cellH / win.cellW
+        property real cellPx: win.cellH // rain's speeds are in screen px
         // always a real shader: Qt's default one wants a `source` this item doesn't have
         fragmentShader: Qt.resolvedUrl(`shaders/${win.plainEffect || "rain"}.frag.qsb`)
     }

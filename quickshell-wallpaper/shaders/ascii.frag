@@ -94,7 +94,7 @@ void main() {
         vec3 s = detailAt(c * vec2(2.0, 4.0) + d);
         float l = luma(s);
         float r = length((local - (d + 0.5) / vec2(2.0, 4.0)) * cell); // px from the dot's centre
-        float rad = min(cell.x / 2.0, cell.y / 4.0) * 0.36;
+        float rad = max(1.2, min(cell.x / 2.0, cell.y / 4.0) * 0.36); // under ~1 px small cells lost their dots
         float ink = step((bayer(d) + 0.5) / 8.0, l) * (1.0 - smoothstep(rad - 0.7, rad + 0.7, r));
         col = mix(background.rgb, tint(s, max(l, 0.5)), ink);
     } else {
