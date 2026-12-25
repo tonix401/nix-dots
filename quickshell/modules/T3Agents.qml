@@ -2,12 +2,12 @@ import QtQuick
 import Quickshell.Io
 import qs
 
-// Blinking red dot while a T3 Code agent is running on nixbox or nixtop. Each machine serves
+// Blinking red dot while a T3 Code agent is running on nixbox (nixtop runs no T3 since 2026-12-25). It serves
 // {"running": N} on port 3774 (nixos/home.nix t3-status); an unreachable machine counts as idle.
 Item {
     id: root
 
-    readonly property var hosts: ["nixbox", "nixtop"]
+    readonly property var hosts: ["nixbox"]
     property var counts: ({})
     readonly property bool active: Object.values(counts).some(n => n > 0)
 

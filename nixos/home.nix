@@ -1,6 +1,9 @@
-{ config, lib, pkgs, goose, ... }:
+{ config, lib, osConfig, pkgs, goose, ... }:
 
 let
+  # T3 Code (server, bar status, CLI) runs on nixbox only: on nixtop (7 GB, no swap) every nixpkgs bump
+  # rebuilt it from source and ran out of memory.
+  t3 = osConfig.networking.hostName == "nixbox";
   dots = "${config.home.homeDirectory}/nix-dots";
   # Out-of-store links keep the files writable, so matugen can regenerate colors
   link = name: { source = config.lib.file.mkOutOfStoreSymlink "${dots}/${name}"; };
@@ -227,7 +230,7 @@ in
 
   # T3 Code server (pkgs/t3code.nix), reachable only on the tailnet address (port 3773). Pair clients with
   # `t3 auth pairing create`; agents (claude, codex) come from the user/system profile.
-  systemd.user.services.t3code = {
+  systemd.user.services.t3code = lib.mkIf t3 {
     Unit = {
       Description = "T3 Code server";
       After = [ "network-online.target" ];
@@ -252,8 +255,8 @@ in
   };
 
   # Reports whether a T3 agent is running here (port 3774, tailnet only); the bar's red dot
-  # (quickshell/modules/T3Agents.qml) polls it on nixbox and nixtop.
-  systemd.user.services.t3-status = {
+  # (quickshell/modules/T3Agents.qml) polls it.
+  systemd.user.services.t3-status = lib.mkIf t3 {
     Unit = {
       Description = "T3 Code agent status for the bar";
       After = [ "network-online.target" ];
@@ -334,8 +337,8 @@ in
     size = 24;
   };
 
-  home.packages = with pkgs; [
-    t3code-latest # T3 Code `t3` CLI/server, from GitHub (pkgs/t3code.nix)
+  # T3 Code `t3` CLI/server, from GitHub (pkgs/t3code.nix)
+  home.packages = lib.optional t3 pkgs.t3code-latest ++ (with pkgs; [
     # hyprland ecosystem
     hyprlock
     hyprshutdown
@@ -400,5 +403,5 @@ in
     # Standalone apps and toys (anki, mousepad, vscode, signal-desktop, transmission_4-gtk,
     # obsidian, vlc, mpv, fortune, cowsay, lolcat) are installed with `nix profile install`,
     # not declared here.
-  ];
+  ]);
 }
