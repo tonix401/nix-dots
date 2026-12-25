@@ -19,6 +19,11 @@ in
   # doesn't survive reboot.
   networking.firewall.interfaces.vboxnet0.allowedUDPPorts = [ 5140 ];
 
+  # VirtualBox host (kernel modules + setuid wrappers) for that lab; nixbox only, the laptop is too slow
+  # for VMs. A `nix profile` VirtualBox can't load vboxdrv, so it has to come from here.
+  virtualisation.virtualbox.host.enable = true;
+  users.users.tom.extraGroups = [ "vboxusers" ];
+
   # SSH only through Tailscale SSH (tailnet identity, no keys or passwords). There is no sshd, so
   # nothing listens on the LAN; tailscaled answers port 22 on the tailnet address itself.
   services.tailscale.extraSetFlags = [ "--ssh" ];
